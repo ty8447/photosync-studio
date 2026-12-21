@@ -27,9 +27,9 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER',"/DIR=$env:RUNNER_TEMP\app" -PassThru -Wait
           if ($p.ExitCode) { exit 1 }
           $a = Start-Process "$env:RUNNER_TEMP\app\PhotoSyncStudio.exe" -PassThru
-          Start-Sleep 10
-          $a.Refresh()
-          if ($a.HasExited -or $a.MainWindowTitle -ne 'PhotoSync Studio') { "Window: $($a.MainWindowTitle)"; exit 1 }
+          for ($i = 0; $i -lt 60 -and -not $a.HasExited -and $a.MainWindowTitle -ne 'PhotoSync Studio'; $i++) { Start-Sleep 1; $a.Refresh() }
+          "Window: '$($a.MainWindowTitle)' after $i s, exited: $($a.HasExited)"
+          if ($a.HasExited -or $a.MainWindowTitle -ne 'PhotoSync Studio') { exit 1 }
       - name: Publish
         shell: pwsh
         env:
