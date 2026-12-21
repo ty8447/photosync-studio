@@ -41,4 +41,8 @@ jobs:
           $text = Get-Content CHANGELOG.md -Raw
           $notes = [regex]::Match($text, "(?ms)^## $([regex]::Escape($version))\r?\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
           "Download the .exe below and run it. For 64-bit Windows 10 or 11.`n`n$notes" | Set-Content notes.md
-          gh release create $env:GITHUB_REF_NAME $setup --title "PhotoSync Studio $env:GITHUB_REF_NAME" --notes-file notes.md
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE) { gh release create $tag $setup --title "PhotoSync Studio $tag" --notes-file notes.md }
+          else { gh release edit $tag --notes-file notes.md; gh release upload $tag $setup --clobber }
+          exit $LASTEXITCODE
