@@ -36,4 +36,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $setup = (Get-Item dist\installer\*.exe).FullName
-          gh release create $env:GITHUB_REF_NAME $setup --title "PhotoSync Studio $env:GITHUB_REF_NAME" --notes "Download the .exe below and run it. Import from a camera card, cull JPEG + RAW pairs, upload to Immich, and manage your Immich library from one app. For 64-bit Windows 10 or 11."
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          # Release notes are this version's section of the changelog.
+          $text = Get-Content CHANGELOG.md -Raw
+          $notes = [regex]::Match($text, "(?ms)^## $([regex]::Escape($version))\s*$(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          "Download the .exe below and run it. For 64-bit Windows 10 or 11.`n`n$notes" | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME $setup --title "PhotoSync Studio $env:GITHUB_REF_NAME" --notes-file notes.md
