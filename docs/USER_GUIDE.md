@@ -5,7 +5,7 @@ A local-first Windows JPEG + RAW culling and folder reconciliation application, 
 1. Extract the entire ZIP to a writable local directory. Do not run it inside the ZIP or on the SD card.
 2. Install 64-bit Python 3.12 from https://www.python.org/downloads/windows/ (include Tcl/Tk and the Python launcher). Python 3.11 is also supported by the launch script. Windows 10/11 x64 is the intended target.
 3. Double-click **Install and Launch.bat**. The first run installs dependencies into an isolated `.venv`; internet is needed for installation. Optional rawpy enables RAW-only previews. If its installation fails, JPEG browsing and RAW filename operations still work.
-4. Later use **Launch.bat**. For a standalone portable Windows build, run **Build Windows EXE.bat** on Windows after installation. Keep the entire generated `dist\PhotoSyncStudio` folder together, then launch `PhotoSyncStudio.exe`. Python need not be installed on the target computer once a compatible build is made.
+4. Later use **Launch.bat**. For a standalone portable Windows build, run **Build Installer.bat** on Windows after installation. Keep the entire generated `dist\PhotoSyncStudio` folder together, then launch `PhotoSyncStudio.exe`. Python need not be installed on the target computer once a compatible build is made.
 
 This release is source plus Windows scripts, not a precompiled executable. Core unit tests and GUI startup were tested on Linux with Python and Xvfb. Windows installation, actual Sony ARW decoding and Lightroom import are not verified here. Start with copies of files, not your only originals.
 

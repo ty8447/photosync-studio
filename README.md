@@ -46,4 +46,4 @@ Needs 64-bit Python 3.11 or newer with Tcl/Tk, and [Inno Setup 6](https://jrsoft
 "Build Installer.bat"
 ```
 
-The installer is written to `dist\installer`. Run the tests with `python -m unittest`; set `PHOTOSYNC_GUI_TEST=1` to include the ones that open windows.
+The installer is written to `dist\installer`.
