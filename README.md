@@ -1,12 +1,17 @@
-# PhotoSync Studio
+<p align="center"><img src="photosync.png" width="140" alt="PhotoSync Studio logo"></p>
+<h1 align="center">PhotoSync Studio</h1>
+<p align="center"><b>From camera card to your own Immich server, in one app.</b><br>Import, cull JPEG + RAW, upload, and manage your library on Windows.</p>
+<p align="center"><a href="https://github.com/ty8447/photosync-studio/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-287c75?style=for-the-badge" alt="Download for Windows"></a></p>
+<p align="center"><img src="docs/screenshot.png" width="850" alt="The Import and upload page"></p>
 
-A Windows desktop app for photographers who run their own [Immich](https://immich.app) server. Import from a camera card, cull JPEG + RAW pairs, and get the keepers into Immich, all in one place.
+## 🚀 Install
 
-## Install
+1. Open the [latest release](https://github.com/ty8447/photosync-studio/releases/latest) and download the `PhotoSyncStudio-Setup` `.exe`.
+2. Run it. It needs no administrator rights and adds Start menu and uninstall entries.
 
-Run `PhotoSyncStudio-Setup-2.0.0.exe`. It installs for your Windows account, needs no administrator rights, and adds Start menu and uninstall entries. Windows 10 or 11, 64-bit. The installer is not code-signed, so Windows SmartScreen may ask you to confirm the first time.
+For Windows 10 or 11, 64-bit. The installer is not code-signed, so Windows SmartScreen may ask you to confirm the first time.
 
-## Connect to Immich
+## 🔌 Connect to Immich
 
 1. Open the app and choose **Settings** at the top right.
 2. Enter your server address, such as `http://192.168.1.20:2283`.
@@ -15,29 +20,22 @@ Run `PhotoSyncStudio-Setup-2.0.0.exe`. It installs for your Windows account, nee
 
 The key is encrypted for your Windows account and is only sent to your server. Use an `https://` address if you connect over the internet.
 
-## What it does
+## ✨ What it does
 
-**Import & upload**
-- Finds a camera card, copies it into `YYYY/YYYY-MM-DD` folders, and uploads to Immich in one pass.
-- Verifies every copy against the original and never overwrites or deletes a file on the card.
-- Skips files that Immich already has, retries dropped connections, and continues where it stopped.
-- Adds everything to an album, stacks JPEG + RAW pairs, and carries over XMP sidecars, star ratings and favorites.
-- Keeps chosen folders in sync while the app is open.
-
-**Local photos**
-- Pairs JPEG and RAW files across one or two folders, with ratings, flags, burst grouping, histograms and full-size preview.
-- Moves, renames, copies and deletes with undo and a recoverable quarantine.
-- **Upload to Immich** sends just the checked photos.
-
-**Immich library**
-- Browse and search the whole collection, including Immich's smart search.
-- Favorite, rate, archive, add to albums, download originals, trash and restore many photos at once.
+| | |
+|---|---|
+| **📥 Import & upload** | Finds your camera card, copies it into `YYYY/YYYY-MM-DD` folders and uploads to Immich in one pass. Every copy is verified, and nothing on the card is overwritten or deleted. |
+| **⚡ No repeats** | Skips files Immich already has, retries dropped connections and continues where it stopped. |
+| **🗂️ Organized on arrival** | Adds albums, stacks JPEG + RAW pairs, and carries over XMP sidecars, star ratings and favorites. |
+| **🔄 Folder sync** | Uploads new photos from the folders you choose while the app is open. |
+| **🖼️ Local culling** | Pairs JPEG and RAW files, with ratings, flags, burst grouping, histograms, undo and a recoverable quarantine. |
+| **☁️ Immich library** | Browse and smart-search your collection, then favorite, rate, archive, download, trash or restore many photos at once. |
 
 Folder sync is one way, from the PC to Immich. Deleting a file on either side never deletes it on the other.
 
 The [user guide](docs/USER_GUIDE.md) covers local culling, camera metadata and file operations in detail.
 
-## Build from source
+## 🛠️ Build from source
 
 Needs 64-bit Python 3.11 or newer with Tcl/Tk, and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
 

@@ -1008,7 +1008,7 @@ class Studio(tk.Tk):
     def shortcuts(self):
         self.text_window('Keyboard shortcuts','NAVIGATION\nLeft / Right    Previous / next photo\nHome / End    First / last photo\nPage Up / Down    Previous / next viewport\nEnter    Full-size viewer\nF11    Fullscreen (viewer)\nEscape    Close viewer/dialog\n\nSELECTION & CULLING\nSpace    Toggle selected checks\nCtrl+click    Add/remove highlighted photo\nShift+click    Highlight a range\nClick checkbox on a highlighted photo    Toggle all highlighted checks\nCtrl+A    Toggle all filtered photos\nCtrl+Shift+A    Clear all checks\n0–5    Star rating\nP    Pick\nX    Reject\nF    Favorite\nDelete    Review delete (choose scope)\nCtrl+Z    Undo file batch\n\nTOOLS\nCtrl+F    Search photos\nCtrl+K    Search commands\nF1    Help\nF5    Compare folders\nCtrl+Shift+D    Scan report\nH / Ctrl+Shift+H    Histogram\nG    Rule-of-thirds grid\nJ    Clipping overlay')
     def help(self):
-        try: content=(ASSETS/'README.md').read_text(encoding='utf-8')+'\n\n'+(ASSETS/'docs/USER_GUIDE.md').read_text(encoding='utf-8')
+        try: import re; content=re.sub(r'<[^>]+>','',(ASSETS/'README.md').read_text(encoding='utf-8')).strip()+'\n\n'+(ASSETS/'docs/USER_GUIDE.md').read_text(encoding='utf-8')
         except OSError: content='Choose one or two source folders, compare, check photos, and choose a file operation. Use Ctrl+K to search commands, and Help > Keyboard shortcuts.'
         self.text_window('PhotoSync Studio • User guide',content)
     def metadata_help(self):

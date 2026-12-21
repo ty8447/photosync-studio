@@ -1,0 +1,39 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          python -m venv .venv
+          .venv\Scripts\python -m pip install -q -r requirements.txt rawpy
+          & '.\Build Installer.bat'
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Check that it installs and opens
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist\installer\*.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER',"/DIR=$env:RUNNER_TEMP\app" -PassThru -Wait
+          if ($p.ExitCode) { exit 1 }
+          $a = Start-Process "$env:RUNNER_TEMP\app\PhotoSyncStudio.exe" -PassThru
+          Start-Sleep 10
+          $a.Refresh()
+          if ($a.HasExited -or $a.MainWindowTitle -ne 'PhotoSync Studio') { "Window: $($a.MainWindowTitle)"; exit 1 }
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = (Get-Item dist\installer\*.exe).FullName
+          gh release create $env:GITHUB_REF_NAME $setup --title "PhotoSync Studio $env:GITHUB_REF_NAME" --notes "Download the .exe below and run it. Import from a camera card, cull JPEG + RAW pairs, upload to Immich, and manage your Immich library from one app. For 64-bit Windows 10 or 11."
