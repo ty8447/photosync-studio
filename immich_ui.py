@@ -146,6 +146,9 @@ class Immich:
         if self.review_window and self.review_window.winfo_exists(): self.review_window.fill(items)
 
     def reviews_changed(self, count):
+        before = getattr(self, 'review_count', None); self.review_count = count
+        if count and before is not None and count > before and getattr(self, 'tray', None): self.tray.notify('New possible duplicates', f'{count - before:,} new, {count:,} waiting for review. Open PhotoSync Studio to review them.')
+        elif count and before is None and getattr(self, 'tray', None): self.tray.notify('Duplicates to review', f'{count:,} possible duplicates are waiting for review.')
         if count: self.banner_text.set(f'🔔  {count:,} possible duplicate{"s" if count != 1 else ""} to review: keep the best copy, stack them, or skip for now.')
         self.slide(62 if count else 0)
 
@@ -185,6 +188,13 @@ class Immich:
         def set_updates(e=None):
             modes = __import__('updater').MODES; self.config['updates'] = next(k for k, v in modes.items() if v == updates.get()); self.config.save()
         box.bind('<<ComboboxSelected>>', set_updates); app.button(up, 'Check now', lambda: app.updater.check())
+        import tray as T
+        closing = tk.StringVar(value=T.CLOSE.get(self.config.values.get('on_close', 'ask'))); notes = tk.BooleanVar(value=self.config.values.get('notifications', True))
+        cl = ttk.Frame(f); cl.pack(fill='x', pady=(0, 6)); ttk.Label(cl, text='Closing the window').pack(side='left'); cb = ttk.Combobox(cl, textvariable=closing, values=list(T.CLOSE.values()), state='readonly', width=34); cb.pack(side='left', padx=8)
+        def set_close(e=None): self.config['on_close'] = next(k for k, v in T.CLOSE.items() if v == closing.get()); self.config.save()
+        cb.bind('<<ComboboxSelected>>', set_close)
+        def set_notes(): self.config['notifications'] = notes.get(); self.config.save()
+        ttk.Checkbutton(f, text='Show notifications (new duplicates, finished imports and syncs, updates)', variable=notes, command=set_notes).pack(anchor='w', pady=(0, 10))
         row = ttk.Frame(f); row.pack(fill='x')
         def keys_page():
             try: webbrowser.open(I.normalize_url(url.get()) + '/user-settings?isOpen=api-keys')
@@ -219,6 +229,7 @@ class Immich:
         """Return False if the user wants to keep the app open."""
         if self.import_page.active and not messagebox.askyesno('Import running', 'An import or upload is still running. Stop it and exit?\n\nFinished files are kept; the rest can be continued later.', parent=self.app): return False
         if getattr(self, 'processes', None): self.processes.shutdown(wait=False, cancel_futures=True)
+        if getattr(self, 'tray', None): self.tray.stop()
         self.import_page.stop.set(); self.library.stop.set(); self.closed = True; self.import_page.remember(); self.pool.shutdown(wait=False, cancel_futures=True); self.thumbs.shutdown(wait=False, cancel_futures=True)
         if not self.import_page.active: self.ledger.close()
         return True
@@ -301,8 +312,10 @@ class ImportPage:
             if dest and res.local: self.last_local = dest; self.review.state(['!disabled'])
             if not auto and not res.canceled and not res.errors: self.clear_selection()
             if res.uploaded: self.hub.library.stale = True; self.hub.refresh_albums(); self.hub.check_reviews()
+            if getattr(self.hub, 'tray', None) and (res.uploaded or res.errors or not auto): self.hub.tray.notify(('Sync' if auto else 'Import') + (' finished with problems' if res.errors else ' complete'), text)
         def failed(message):
             self.finish(); self.status.set(message); self.write(message)
+            if getattr(self.hub, 'tray', None): self.hub.tray.notify('Import stopped', message)
             if not auto: messagebox.showerror('Import', message, parent=self.app)
         self.hub.run(work, done, failed)
 

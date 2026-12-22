@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.0
+
+- Closing the window asks whether to keep PhotoSync Studio running in the system tray or quit, with an option to remember the choice. Change it later in Settings.
+- From the tray: open the app, review duplicates, sync folders now, check for updates, or quit.
+- Windows notifications for new possible duplicates, finished imports and folder syncs (or ones that hit problems), and available updates. Turn them on or off in Settings.
+
 ## 3.4.2
 
 - An activity indicator in the header shows what the app is working on in the background, with a progress bar: the duplicate check (reading the library, comparing pictures) and update downloads.

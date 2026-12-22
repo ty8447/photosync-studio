@@ -51,6 +51,8 @@ class Updater:
             if not quiet: messagebox.showinfo('Updates', f'PhotoSync Studio {self.version} is the newest version.', parent=self.app)
             return
         if quiet and self.config.values.get('skipped') == tag: return
+        tray = getattr(self.app, 'tray', None)
+        if tray: tray.notify('Update available', f'PhotoSync Studio {tag.lstrip("v")} is ready to install.' if self.mode != 'auto' else f'Installing PhotoSync Studio {tag.lstrip("v")}.')
         if self.mode == 'auto' and quiet and self.installable(release): self.install(release, ask=False); return
         self.prompt(release)
 

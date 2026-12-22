@@ -6,13 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 import queue, os, sys, csv, json, threading, subprocess, time, hashlib, math
 from PIL import Image, ImageTk, ImageDraw
 import engine as E
-import immich_ui, updater
+import immich_ui, tray, updater
 from collections import OrderedDict
 from PIL import ImageFilter
 from concurrent.futures import CancelledError
 
 from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE
-VERSION='3.4.2'
+VERSION='3.5.0'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 
 def star_points(x,y,r):
@@ -27,7 +27,7 @@ class Studio(tk.Tk):
         except Exception: pass
         self.j=tk.StringVar(value=settings.get('source1',settings.get('jpeg',''))); self.r=tk.StringVar(value=settings.get('source2',settings.get('raw',''))); self.rec=tk.BooleanVar(value=settings.get('recursive',True)); self.filter=tk.StringVar(value='All photos'); self.search=tk.StringVar(); self.threshold=tk.IntVar(value=8); self.status=tk.StringVar(value='Choose one or two source folders to begin. Both formats are detected automatically.'); self.count=tk.StringVar(); self.details=tk.StringVar(); self.page_text=tk.StringVar(); self.select_text=tk.StringVar(value='☐'); self.current_text=tk.StringVar(value='No photo selected'); self.rating_text=tk.StringVar(); self.sortvar=tk.StringVar(value='Filename')
         self.auto_scan=tk.BooleanVar(value=settings.get('auto_scan',True)); self.smart_match=tk.BooleanVar(value=settings.get('smart_match',True)); self.view_mode=tk.StringVar(value=settings.get('view_mode','List')); self.rating_filters={i:tk.BooleanVar(value=True) for i in range(6)}; self.cache=OrderedDict(); self.cache_lock=threading.Lock(); self.pending_thumbs=[]; self.auto_job=None; self.watch_inflight=False; self.duplicate_groups=[]; self.duplicate_paths=set(); self.conflict_ids=set(); self.preview_cache=OrderedDict(); self.active_scan=None; self.last_watch_error=None; self.auto_pending=False; self.last_auto_failure=None; self.duplicate_errors=[]
-        self.group_mode=tk.StringVar(value=settings.get('group_mode','None')); self.date_start=""; self.date_end=""; self.preview_format="JPEG"; self.pin_hist=tk.BooleanVar(value=False); self.hist_log=tk.BooleanVar(value=False); self.multi=set(); self.anchor=None; self.visible_index={}; self.drawn=set(); self.list_drawn=set(); self.thumbnail_jobs={}; self.thumb_disk=self.store.base/"thumbnails-v1"; self.thumb_disk.mkdir(exist_ok=True); self.prefetched=set(); self.failed_thumbs=set(); self.prefetch_cursor=0; self.viewport_job=None; self.group_headers={}; self.style(); self.build(); self.build_menu(); self.refresh(); self.after(50,self.poll); self.after(90,self.viewport_tick); self.protocol('WM_DELETE_WINDOW',self.close)
+        self.group_mode=tk.StringVar(value=settings.get('group_mode','None')); self.date_start=""; self.date_end=""; self.preview_format="JPEG"; self.pin_hist=tk.BooleanVar(value=False); self.hist_log=tk.BooleanVar(value=False); self.multi=set(); self.anchor=None; self.visible_index={}; self.drawn=set(); self.list_drawn=set(); self.thumbnail_jobs={}; self.thumb_disk=self.store.base/"thumbnails-v1"; self.thumb_disk.mkdir(exist_ok=True); self.prefetched=set(); self.failed_thumbs=set(); self.prefetch_cursor=0; self.viewport_job=None; self.group_headers={}; self.style(); self.build(); self.build_menu(); self.refresh(); self.after(50,self.poll); self.after(90,self.viewport_tick); self.protocol('WM_DELETE_WINDOW',self.request_close)
         self.bind('<Left>',lambda e:self.key_nav(e,-1)); self.bind('<Right>',lambda e:self.key_nav(e,1)); self.bind('<space>',lambda e:self.key_toggle(e)); self.bind('<Return>',lambda e:self.key_full(e)); self.bind('<Delete>',lambda e:self.key_delete(e)); self.bind('<Control-z>',lambda e:self.undo()); self.bind('<Control-a>',lambda e:self.key_all(e)); self.bind('<F5>',lambda e:self.scan());
         for n in range(6): self.bind(str(n),lambda e,n=n:self.key_rating(e,n))
         self.search.trace_add('write',lambda *_:self.queue_search()); self.filter.trace_add('write',lambda *_:self.refresh(reset=True)); self.sortvar.trace_add('write',lambda *_:self.refresh(reset=True))
@@ -92,7 +92,7 @@ class Studio(tk.Tk):
         def bind_detail(w):
             w.bind('<MouseWheel>',lambda e:(self.detail_canvas.yview_scroll(-int(e.delta/120)*3,'units'),'break')[1]); w.bind('<Button-4>',lambda e:(self.detail_canvas.yview_scroll(-3,'units'),'break')[1]); w.bind('<Button-5>',lambda e:(self.detail_canvas.yview_scroll(3,'units'),'break')[1]); [bind_detail(c) for c in w.winfo_children()]
         bind_detail(body)
-        self.local_widgets=[w for w in self.pack_slaves() if w not in before and w is not footer]; self.immich=immich_ui.Immich(self,nav); self.updater=updater.Updater(self,self.immich.config,VERSION)
+        self.local_widgets=[w for w in self.pack_slaves() if w not in before and w is not footer]; self.immich=immich_ui.Immich(self,nav); self.updater=updater.Updater(self,self.immich.config,VERSION); self.tray=tray.Tray(self,self.immich,ASSETS/'photosync.png'); self.immich.tray=self.tray
     def bind(self,sequence=None,func=None,add=None):
         # Photo shortcuts act on the local browser, so they pause on the Immich pages.
         if func is None or sequence in ('<Configure>','<F1>','<Control-k>'): return super().bind(sequence,func,add)
@@ -1068,6 +1068,10 @@ class Studio(tk.Tk):
             coords=[]
             for k,n in enumerate(hist[i]): coords.extend((x+5+(w-10)*k/255,y+h-5-(h-23)*transform(n)/maximum))
             c.create_line(*coords,fill=colors[i],width=1)
+    def request_close(self):
+        tray=getattr(self,'tray',None)
+        if tray: tray.request_close()
+        else: self.close()
     def close(self):
         if self.busy: messagebox.showwarning('Busy','Wait for the current operation to finish (or cancel analysis).'); return
         if not self.immich.close(): return
