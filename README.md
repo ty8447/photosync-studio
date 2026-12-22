@@ -30,7 +30,7 @@ The key is encrypted for your Windows account and is only sent to your server. U
 | **🔄 Folder sync** | Uploads new photos from the folders you choose while the app is open. |
 | **🖼️ Local culling** | Pairs JPEG and RAW files, with ratings, flags, burst grouping, histograms, undo and a recoverable quarantine. |
 | **☁️ Immich library** | Browse your whole collection by album, person or tag. Smart search, filter by rating, and see camera details. Rate, tag, stack, archive, share or trash many photos at once. |
-| **🧩 Smart stacking** | RAW, JPEG and edited versions are stacked on upload. A library cleanup also finds bursts and look-alike shots, lets you review each group, and stacks them with the best shot on top. |
+| **🧩 Smart stacking** | RAW, JPEG and edited versions are stacked on upload. A library cleanup compares the pictures themselves to find the same frame saved several ways, plus bursts of similar shots, and lets you review each group before stacking. |
 | **🎨 Edit round trip** | Open originals in Lightroom, Photoshop, Capture One, darktable or any editor. Saved edits upload and stack automatically. |
 | **🧹 Library cleanup** | Make albums from folders and review duplicates side by side.
 

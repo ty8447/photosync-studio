@@ -654,51 +654,94 @@ class ToolWindow(tk.Toplevel):
 
 
 class Cleanup(ToolWindow):
-    """Scan the whole library, review what belongs together, and stack the chosen groups."""
+    """Scan the library, compare the pictures themselves, review the groups, and stack the chosen ones."""
     def __init__(self, page):
-        super().__init__(page, 'Clean up the library', 'Finds photos that belong together and stacks them, so each moment shows once with the best version on top. '
-                         'Same shot: RAW, JPEG and edited files that share a name and day (DSC01234.ARW, DSC01234.JPG, DSC01234-Edit.tif). '
-                         'Bursts: shots from one camera taken a moment apart that look alike. The cover is an edit, then the highest rated, a favorite, then the largest JPEG. '
-                         'Review the groups, untick any you want left alone, then stack. Nothing is deleted, and stacks can be undone with Unstack.')
-        self.geometry('1180x780'); self.names = tk.BooleanVar(value=True); self.burst = tk.BooleanVar(value=True); self.gap = tk.DoubleVar(value=2); self.sim = tk.StringVar(value='Strict'); self.plan = []; self.off = set(); self.stack_of = {}; self.thumbs = []
+        super().__init__(page, 'Clean up the library', 'Compares what the photos actually show, using a fingerprint of each picture, and finds two kinds of groups. '
+                         'Same picture: one frame saved several ways, such as RAW + JPEG, an edited export, or a copy. File names and capture times only suggest candidates; the pictures must match. '
+                         'Similar shots: different frames from one camera, taken moments apart, that look alike, such as a burst. These are separate photos, so they are not ticked until you choose. '
+                         'The cover is an edit, then the highest rated, a favorite, then the largest JPEG. Nothing is deleted, and Unstack undoes any stack.')
+        self.geometry('1180x800'); self.find_similar = tk.BooleanVar(value=True); self.gap = tk.DoubleVar(value=2); self.sim = tk.StringVar(value='Strict'); self.plan = []; self.on = set(); self.stack_of = {}; self.thumbs = []; self.prints = None
         o = self.options; app = page.app
-        ttk.Checkbutton(o, text='Same shot (RAW + JPEG + edits)', variable=self.names, command=self.scan).pack(side='left'); ttk.Checkbutton(o, text='Bursts and look-alikes', variable=self.burst, command=self.scan).pack(side='left', padx=(14, 4))
-        ttk.Label(o, text='taken within').pack(side='left'); ttk.Spinbox(o, from_=.5, to=10, increment=.5, textvariable=self.gap, width=4, command=self.scan).pack(side='left', padx=4); ttk.Label(o, text='seconds, match').pack(side='left')
-        box = ttk.Combobox(o, textvariable=self.sim, values=list(S.SIMILARITY), state='readonly', width=8); box.pack(side='left', padx=4); box.bind('<<ComboboxSelected>>', lambda e: self.scan())
-        app.button(o, 'Tick all', lambda: self.tick(True), side='right'); app.button(o, 'Untick all', lambda: self.tick(False), side='right')
-        self.strip = tk.Canvas(self.body, bg=PANEL, height=150, highlightthickness=0); self.strip.pack(side='bottom', fill='x', pady=(8, 0), before=self.table)
-        self.columns([('use', '✓', 36), ('kind', 'Found by', 130), ('cover', 'Cover', 230), ('count', 'Photos', 60), ('taken', 'Taken', 130), ('files', 'Files', 520)]); self.table.column('use', stretch=False, anchor='center'); self.table.column('files', stretch=True)
+        ttk.Checkbutton(o, text='Also find similar shots taken within', variable=self.find_similar, command=self.scan).pack(side='left'); ttk.Spinbox(o, from_=.5, to=10, increment=.5, textvariable=self.gap, width=4, command=self.rescan).pack(side='left', padx=4); ttk.Label(o, text='seconds, match').pack(side='left')
+        box = ttk.Combobox(o, textvariable=self.sim, values=list(S.SIMILAR), state='readonly', width=8); box.pack(side='left', padx=4); box.bind('<<ComboboxSelected>>', lambda e: self.scan())
+        app.button(o, 'Untick all', lambda: self.tick(None), side='right'); app.button(o, 'Tick similar too', lambda: self.tick('all'), side='right'); app.button(o, 'Tick same pictures', lambda: self.tick('Same picture'), side='right')
+        self.strip = tk.Canvas(self.body, bg=PANEL, height=158, highlightthickness=0); self.strip.pack(side='bottom', fill='x', pady=(8, 0), before=self.table)
+        self.columns([('use', '✓', 36), ('kind', 'Group', 120), ('cover', 'Cover', 230), ('count', 'Photos', 60), ('taken', 'Taken', 130), ('files', 'Files', 520)]); self.table.column('use', stretch=False, anchor='center'); self.table.column('files', stretch=True)
+        self.table.tag_configure('similar', foreground=MUTED)
         self.table.bind('<Button-1>', self.toggle); self.table.bind('<<TreeviewSelect>>', lambda e: self.preview()); self.table.bind('<space>', lambda e: self.toggle(None))
         self.read_library(self.loaded, {'withExif': True}, self.client.stacks)
 
     def loaded(self, assets, stacks):
         self.stack_of = {a['id']: s['id'] for s in stacks for a in s['assets']}; known = {a['id'] for a in assets}
-        assets += [a for s in stacks for a in s['assets'] if a['id'] not in known]; self.assets = assets; self.by_id = {a['id']: a for a in assets}; self.scan()
+        assets += [a for s in stacks for a in s['assets'] if a['id'] not in known]; self.assets = assets; self.by_id = {a['id']: a for a in assets}; self.fingerprint()
+
+    def gap_value(self):
+        try: return max(.1, float(self.gap.get()))
+        except (tk.TclError, ValueError): return 2.0
+
+    def rescan(self):
+        # A longer window can bring in photos that have no fingerprint yet.
+        if self.assets is not None and not S.candidates(self.assets, self.gap_value()) <= set(self.prints or {}): self.fingerprint()
+        else: self.scan()
+
+    def fingerprint(self):
+        """Fingerprint every candidate photo, reusing the cache for files that have not changed."""
+        ledger = self.hub.ledger; client = self.client; want = [self.by_id[i] for i in S.candidates(self.assets, max(self.gap_value(), 2.0))]; began = time.monotonic()
+        def work():
+            prints = ledger.prints(want); todo = [a for a in want if a['id'] not in prints]; total = len(todo); done = [0]; lock = threading.Lock(); rows = []
+            def one(a):
+                if self.cancel.is_set(): return
+                try: p = S.fingerprint(client.thumbnail(a['id']))
+                except (I.ImmichError, OSError, ValueError): p = None  # Offline or missing preview.
+                with lock:
+                    done[0] += 1
+                    if p: prints[a['id']] = p; rows.append((a['id'], a.get('checksum'), *p))
+                    if len(rows) >= 500: ledger.save_prints(rows); rows.clear()
+                    n = done[0]
+                if n % 25 == 0 or n == total:
+                    rate = n / max(.001, time.monotonic() - began); self.hub.queue.put((lambda a: self.note(f'Comparing pictures: {a[0]:,} of {a[1]:,}  •  {a[2]:.0f} per second  •  about {a[3] / 60:.0f} min left  (saved, so the next scan is quick)', a[0], a[1]), (n, total, rate, (total - n) / max(rate, .1))))
+            with ThreadPoolExecutor(16) as pool: list(pool.map(one, todo))
+            ledger.save_prints(rows); return prints
+        self.note(f'Comparing {len(want):,} candidate photos…')
+        self.hub.run(work, lambda prints: self.winfo_exists() and self.got(prints), lambda m: self.winfo_exists() and self.note(m))
+
+    def got(self, prints):
+        if self.cancel.is_set(): return
+        self.prints = prints; self.scan()
 
     def scan(self):
-        if self.assets is None: return
-        try: gap = max(.1, float(self.gap.get()))
-        except (tk.TclError, ValueError): gap = 2.0
-        self.plan = S.cleanup_plan(self.assets, self.stack_of, self.names.get(), self.burst.get(), gap, S.SIMILARITY[self.sim.get()]); self.off = set(); self.table.delete(*self.table.get_children())
-        for n, (kind, ids) in enumerate(self.plan[:5000]):
-            a = self.by_id[ids[0]]; self.table.insert('', 'end', iid=str(n), values=('✓', kind, a['originalFileName'], len(ids), (a.get('localDateTime') or '')[:16].replace('T', ' '), ', '.join(self.by_id[i]['originalFileName'] for i in ids[:12]) + (' …' if len(ids) > 12 else '')))
+        if self.prints is None: return
+        self.plan = S.visual_plan(self.assets, self.prints, self.stack_of, self.gap_value(), S.SIMILAR[self.sim.get()], self.find_similar.get())
+        self.on = {n for n, g in enumerate(self.plan) if g[0] == 'Same picture'}; self.table.delete(*self.table.get_children())
+        for n, (kind, ids, parts) in enumerate(self.plan[:25000]):
+            a = self.by_id[ids[0]]; files = ', '.join(self.by_id[i]['originalFileName'] for i in ids[:12]) + (' …' if len(ids) > 12 else '')
+            self.table.insert('', 'end', iid=str(n), values=('✓' if n in self.on else '', kind, a['originalFileName'], len(ids), (a.get('localDateTime') or '')[:16].replace('T', ' '), files), tags=('similar',) if kind != 'Same picture' else ())
         self.count()
 
-    def count(self):
-        chosen = [p for n, p in enumerate(self.plan) if n not in self.off]; photos = sum(len(ids) for _, ids in chosen)
-        self.note(f'{len(self.plan):,} groups found, {len(chosen):,} ticked, covering {photos:,} photos.' + (' The list shows the first 5,000; all ticked groups are stacked.' if len(self.plan) > 5000 else ''))
-        self.apply.configure(text=f'Stack {len(chosen):,} groups'); self.apply.state(['!disabled'] if chosen else ['disabled'])
+    def stacks_to_make(self):
+        """Ticked similar groups stack as a whole; same-picture groups inside unticked ones stack alone."""
+        out = []; covered = set()
+        for n, (kind, ids, parts) in enumerate(self.plan):
+            if kind == 'Similar shots' and n in self.on: out.append(ids); covered.update(ids)
+        for n, (kind, ids, parts) in enumerate(self.plan):
+            if kind == 'Same picture' and n in self.on and not covered & set(ids): out.append(ids)
+        return out
 
-    def tick(self, on):
-        self.off = set() if on else set(range(len(self.plan)))
-        for iid in self.table.get_children(): self.table.set(iid, 'use', '✓' if on else '')
+    def count(self):
+        same = sum(1 for g in self.plan if g[0] == 'Same picture'); todo = self.stacks_to_make()
+        self.note(f'{same:,} same-picture groups and {len(self.plan) - same:,} similar-shot groups. {len(todo):,} stacks ticked, covering {sum(map(len, todo)):,} photos.' + (' The list shows the first 25,000.' if len(self.plan) > 25000 else ''))
+        self.apply.configure(text=f'Stack {len(todo):,} groups'); self.apply.state(['!disabled'] if todo else ['disabled'])
+
+    def tick(self, which):
+        self.on = set() if which is None else {n for n, g in enumerate(self.plan) if which == 'all' or g[0] == which}
+        for iid in self.table.get_children(): self.table.set(iid, 'use', '✓' if int(iid) in self.on else '')
         self.count()
 
     def toggle(self, e):
         if e is not None and self.table.identify_column(e.x) != '#1': return
         rows = [self.table.identify_row(e.y)] if e is not None else self.table.selection()
         for iid in filter(None, rows):
-            n = int(iid); self.off ^= {n}; self.table.set(iid, 'use', '' if n in self.off else '✓')
+            n = int(iid); self.on ^= {n}; self.table.set(iid, 'use', '✓' if n in self.on else '')
         self.count()
 
     def preview(self):
@@ -712,16 +755,17 @@ class Cleanup(ToolWindow):
             self.hub.run(load, done, lambda m: None, self.hub.thumbs)
 
     def draw_strip(self, ids):
-        c = self.strip; c.delete('all')
+        c = self.strip; c.delete('all'); first = self.prints.get(ids[0]) if self.prints else None
         for n, asset in enumerate(ids):
-            x = 8 + n * 142
+            x = 8 + n * 142; a = self.by_id[asset]
             if self.thumbs[n]: c.create_image(x + 67, 70, image=self.thumbs[n])
-            c.create_text(x + 67, 142, text=('COVER  ' if n == 0 else '') + self.by_id[asset]['originalFileName'], fill=ACC if n == 0 else MUTED, font=(FONT, 8), width=136)
+            match = '' if n == 0 or not first or asset not in self.prints else f'   {100 - S.bits(first[0], self.prints[asset][0]) * 100 // 63}% match'
+            c.create_text(x + 67, 148, text=('COVER  ' if n == 0 else '') + a['originalFileName'] + match, fill=ACC if n == 0 else MUTED, font=(FONT, 8), width=136)
 
     def run_apply(self):
-        chosen = [ids for n, (_, ids) in enumerate(self.plan) if n not in self.off]
-        if chosen and messagebox.askyesno('Stack', f'Stack {len(chosen):,} groups ({sum(map(len, chosen)):,} photos) in Immich?\n\nThis runs several at a time. You can unstack any of them later.', parent=self):
-            self.run_jobs('Stacking', [lambda ids=ids: self.client.stack(ids) for ids in chosen], f'Stacked {len(chosen):,} groups.')
+        todo = self.stacks_to_make()
+        if todo and messagebox.askyesno('Stack', f'Stack {len(todo):,} groups ({sum(map(len, todo)):,} photos) in Immich?\n\nThis runs several at a time. You can unstack any of them later.', parent=self):
+            self.run_jobs('Stacking', [lambda ids=ids: self.client.stack(ids) for ids in todo], f'Stacked {len(todo):,} groups.')
 
 
 class FolderAlbums(ToolWindow):

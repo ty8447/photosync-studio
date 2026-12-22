@@ -311,6 +311,7 @@ class Ledger:
             self.db.execute('PRAGMA journal_mode=WAL')
             self.db.execute('create table if not exists hashes (path text primary key, size int, mtime int, sha1 text)')
             self.db.execute('create table if not exists uploads (account text, sha1 text, asset text, time text, primary key(account, sha1))')
+            self.db.execute('create table if not exists prints (asset text primary key, checksum text, phash text, dhash text)')
 
     def sha1(self, path):
         st = path.stat()
@@ -334,6 +335,18 @@ class Ledger:
             except OSError: continue
             if not sha or not self.uploaded(account, sha): out.append(p)
         return out
+
+    def prints(self, assets):
+        """Cached picture fingerprints for assets whose file has not changed: {id: (phash, dhash)}."""
+        want = {a['id']: a.get('checksum') for a in assets}; out = {}
+        with self.lock:
+            for part in batches(list(want), 900):
+                for asset, checksum, p, d in self.db.execute(f'select * from prints where asset in ({",".join("?" * len(part))})', part):
+                    if checksum == want[asset]: out[asset] = (p, d)
+        return out
+
+    def save_prints(self, rows):
+        with self.lock, self.db: self.db.executemany('insert or replace into prints values (?,?,?,?)', rows)
 
     def close(self): self.db.close()
 

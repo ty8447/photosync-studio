@@ -94,52 +94,12 @@ def folder_albums(assets, levels=1, separator=' / ', skip=()):
     return dict(albums)
 
 
-# ------------------------------------------------------------ look-alikes
-def thumb_vector(thumbhash):
-    """A small brightness/color layout vector from Immich's thumbhash, or None."""
-    import base64
-    try: b = base64.b64decode(thumbhash)
-    except (ValueError, TypeError): return None
-    if len(b) < 8: return None
-    h24 = b[0] | b[1] << 8 | b[2] << 16; h16 = b[3] | b[4] << 8; l_scale = ((h24 >> 18) & 31) / 31
-    nib = [x for byte in b[6 if h24 >> 23 else 5:] for x in (byte & 15, byte >> 4)]
-    return h16 >> 15, [(h24 & 63) / 63, ((h24 >> 6) & 63) / 31.5 - 1, ((h24 >> 12) & 63) / 31.5 - 1] + [(n / 7.5 - 1) * l_scale for n in nib[:24]]
-
-
-def distance(a, b):
-    if a is None or b is None or a[0] != b[0]: return 9.0
-    return sum(abs(x - y) for x, y in zip(a[1], b[1])) / min(len(a[1]), len(b[1]))
-
-
-SIMILARITY = {'Strict': .006, 'Normal': .012, 'Loose': .02}  # Tuned on a 25,000-photo library.
-
-
+# ------------------------------------------------------------ helpers
 def taken(a):
     from datetime import datetime
     s = (a.get('exifInfo') or {}).get('dateTimeOriginal') or a.get('localDateTime') or ''
     try: return datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp()
     except ValueError: return None
-
-
-def bursts(assets, gap=2.0, threshold=.012, span=20.0):
-    """Groups of photos from one camera taken within `gap` seconds of each other that look alike."""
-    by_camera = defaultdict(list)
-    for a in assets:
-        if a.get('type', 'IMAGE') != 'IMAGE' or not a.get('thumbhash'): continue
-        t = taken(a)
-        if t is None: continue
-        ex = a.get('exifInfo') or {}; by_camera[(ex.get('make'), ex.get('model'))].append((t, a))
-    out = []
-    for shots in by_camera.values():
-        shots.sort(key=lambda s: s[0]); group = []
-        for t, a in shots:
-            v = a.setdefault('_vec', thumb_vector(a['thumbhash']))
-            if group and t - group[-1][0] <= gap and t - group[0][0] <= span and distance(v, group[-1][1]['_vec']) <= threshold and distance(v, group[0][1]['_vec']) <= threshold * 1.5 and len(group) < MAX_GROUP:
-                group.append((t, a)); continue
-            if len(group) > 1: out.append([x[1]['id'] for x in group])
-            group = [(t, a)]
-        if len(group) > 1: out.append([x[1]['id'] for x in group])
-    return out
 
 
 def cover_key(a):
@@ -148,25 +108,150 @@ def cover_key(a):
     return (r != 0, -(ex.get('rating') or 0), not a.get('isFavorite'), r, -(ex.get('fileSizeInByte') or 0), (a.get('originalFileName') or '').casefold())
 
 
-def cleanup_plan(assets, stack_of=None, names=True, burst=True, gap=2.0, threshold=.012):
-    """Merge same-shot and burst groups into disjoint stacks. Returns [(kind, ids cover first)]."""
-    stack_of = stack_of or {}; by_id = {a['id']: a for a in assets}; parent = {}; kinds = defaultdict(set)
+# ---------------------------------------------------- picture fingerprints
+# Thresholds are bits out of 63, measured on a real library: RAW + JPEG of one frame are
+# usually within 10, rarely 20; frames a second apart within 0-10; unrelated photos 26 or more.
+SAME_NAME_MAX = 12        # same base name, any capture time
+SAME_TIME_NAME_MAX = 20   # same base name and capture second (RAW previews can differ in tone)
+SAME_TIME_MAX = 3         # different names but the same capture second: copies of one frame
+SIMILAR = {'Strict': 10, 'Normal': 14, 'Loose': 18}
+
+
+def fingerprint(data):
+    """Perceptual hashes of an image: (DCT hash, gradient hash) as hex strings."""
+    import io
+    import numpy as np
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('L')
+    a = np.asarray(im.resize((32, 32), Image.LANCZOS), dtype=np.float32); n = np.arange(32); dct = np.cos(np.pi / 32 * (n[None, :] + .5) * n[:, None])
+    low = (dct @ a @ dct.T)[:8, :8].flatten()[1:]; p = np.packbits(low > np.median(low))
+    d = np.asarray(im.resize((9, 8), Image.LANCZOS), dtype=np.int16); g = np.packbits((d[:, 1:] > d[:, :-1]).flatten())
+    return p.tobytes().hex(), g.tobytes().hex()
+
+
+def bits(a, b): return bin(int(a, 16) ^ int(b, 16)).count('1')
+
+
+def same_second(a, b):
+    """Captured in the same second, allowing a whole-hour time-zone offset between files."""
+    ta, tb = taken(a), taken(b)
+    if ta is None or tb is None: return False
+    d = abs(ta - tb) % 3600; return min(d, 3600 - d) <= 1
+
+
+_COPY_MARK = re.compile(r'(?:[ _-]\d{1,2}|\s*\(\d{1,3}\))$')
+
+
+def frame_number(asset):
+    """(name pattern, numbers) with copy markers such as _1 or (2) removed, e.g. ('dsc#', '01804')."""
+    stem = _COPY_MARK.sub('', base_name(asset.get('originalFileName') or ''))
+    parts = re.findall(r'\d+|\D+', stem)
+    return ''.join('#' if x.isdigit() else x for x in parts), '-'.join(x for x in parts if x.isdigit())
+
+
+def sequential(a, b):
+    """True for two frames numbered in one sequence, such as DSC01804 and DSC01805 or 20190518_222932_056 and _057."""
+    (pa, na), (pb, nb) = frame_number(a), frame_number(b)
+    return pa == pb and '#' in pa and na != nb
+
+
+def candidates(assets, gap=2.0):
+    """Ids worth fingerprinting: same-name groups and photos with a same-camera neighbour within `gap` seconds."""
+    want = set()
+    for ids in plan(assets): want.update(ids)
+    by_camera = defaultdict(list)
+    for a in assets:
+        if a.get('type', 'IMAGE') == 'IMAGE':
+            t = taken(a); ex = a.get('exifInfo') or {}
+            if t is not None: by_camera[(ex.get('make'), ex.get('model'))].append((t, a['id']))
+    for shots in by_camera.values():
+        shots.sort()
+        for (t1, i1), (t2, i2) in zip(shots, shots[1:]):
+            if t2 - t1 <= gap: want.update((i1, i2))
+    return want
+
+
+def visual_plan(assets, prints, stack_of=None, gap=2.0, similar=10, find_similar=True):
+    """Group photos by what they show.
+
+    Returns [(kind, ids cover first, parts)]: kind 'Same picture' for one frame saved several ways
+    (RAW + JPEG, edits, copies), or 'Similar shots' for different frames taken moments apart that
+    look alike; `parts` lists the same-picture groups inside a similar group.
+    """
+    stack_of = stack_of or {}; by_id = {a['id']: a for a in assets if a['id'] in prints}; parent = {}
     def find(x):
         while parent.get(x, x) != x: parent[x] = parent.get(parent[x], parent[x]); x = parent[x]
         return x
-    groups = ([('Same shot', g) for g in plan(assets)] if names else []) + ([('Burst', g) for g in bursts(assets, gap, threshold)] if burst else [])
-    for kind, ids in groups:
-        root = find(ids[0])
-        for i in ids[1:]: parent[find(i)] = root
-        for i in ids: kinds[i].add(kind)
-    members = defaultdict(list)
-    for i in {i for _, ids in groups for i in ids}: members[find(i)].append(i)
-    out = []
-    for ids in members.values():
-        if len(ids) < 2 or len(ids) > MAX_GROUP * 2: continue
-        current = {stack_of.get(i) for i in ids}
-        if len(current) == 1 and None not in current: continue
-        ids.sort(key=lambda i: cover_key(by_id[i])); found = set().union(*(kinds[i] for i in ids))
-        out.append((' + '.join(sorted(found, reverse=True)), ids))
-    out.sort(key=lambda g: (by_id[g[1][0]].get('localDateTime') or ''), reverse=True)
+    def join(x, y): parent[find(x)] = find(y)
+    p = lambda i: prints[i][0]
+    # Collect every pair that could be one frame, then join the closest pairs first. A group may
+    # hold only one number from each camera sequence, so a renamed copy cannot chain DSC01804 to DSC01805.
+    pairs = []
+    for ids in plan(list(by_id.values())):
+        for i in ids[1:]:
+            d = bits(p(ids[0]), p(i))
+            if d <= SAME_NAME_MAX or (d <= SAME_TIME_NAME_MAX and same_second(by_id[ids[0]], by_id[i])): pairs.append((d, i, ids[0]))
+    by_camera = defaultdict(list)
+    for a in by_id.values():
+        t = taken(a); ex = a.get('exifInfo') or {}
+        if t is not None: by_camera[(ex.get('make'), ex.get('model'))].append((t, a['id']))
+    for shots in by_camera.values():
+        shots.sort()
+        for n, (t, i) in enumerate(shots):
+            for t2, j in shots[n + 1:]:
+                if t2 - t >= 1: break
+                if by_id[i].get('checksum') and by_id[i].get('checksum') == by_id[j].get('checksum'): pairs.append((-1, i, j)); continue
+                d = bits(p(i), p(j))
+                if d <= SAME_TIME_MAX and bits(prints[i][1], prints[j][1]) <= SAME_TIME_MAX and not sequential(by_id[i], by_id[j]): pairs.append((d, i, j))
+    numbers = {}
+    def signature(i):
+        pattern, number = frame_number(by_id[i]); return {pattern: {number}} if '#' in pattern else {}
+    for d, i, j in sorted(pairs, key=lambda x: x[0]):
+        ri, rj = find(i), find(j)
+        if ri == rj: continue
+        si, sj = numbers.get(ri) or signature(i), numbers.get(rj) or signature(j)
+        if any(k in sj and sj[k] != v for k, v in si.items()): continue
+        merged = {k: set(v) for k, v in si.items()}
+        for k, v in sj.items(): merged.setdefault(k, set()).update(v)
+        parent[ri] = rj; numbers[rj] = merged
+    exact = defaultdict(list)
+    for i in by_id: exact[find(i)].append(i)
+    units = list(exact.values()); unit_of = {i: n for n, u in enumerate(units) for i in u}; out = []
+    clusters = []
+    if find_similar:
+        # Chain units from one camera taken within `gap` seconds that look alike, checked against
+        # both the previous frame and the first, so a slow pan does not drift into a new scene.
+        for shots in by_camera.values():
+            seq = []; seen = set()
+            for t, i in shots:
+                u = unit_of[i]
+                if u not in seen: seen.add(u); seq.append((t, u, min(units[u], key=lambda i: cover_key(by_id[i]))))
+            top = {}; first = {}; size = {}
+            def root(u):
+                while top.get(u, u) != u: u = top[u]
+                return u
+            for n, (t, u, cover) in enumerate(seq):
+                first[u] = (t, cover); size[u] = 1; best = None
+                for t2, v, other in reversed(seq[max(0, n - 60):n]):
+                    if t - t2 > gap: break
+                    d = bits(p(cover), p(other))
+                    if d <= similar and (best is None or d < best[0]): best = (d, v)
+                if best:
+                    r = root(best[1]); t0, c0 = first[r]
+                    if t - t0 <= 30 and size[r] < MAX_GROUP and bits(p(cover), p(c0)) <= similar + 4: top[u] = r; size[r] += 1
+            groups = defaultdict(list)
+            for t, u, cover in seq: groups[root(u)].append(u)
+            clusters += [g for g in groups.values() if len(g) > 1]
+    in_cluster = set()
+    def stacked(ids):
+        current = {stack_of.get(i) for i in ids}; return len(current) == 1 and None not in current
+    for c in clusters:
+        ids = sorted((i for u in c for i in units[u]), key=lambda i: cover_key(by_id[i]))
+        if stacked(ids): continue
+        in_cluster.update(c); parts = [sorted(units[u], key=lambda i: cover_key(by_id[i])) for u in c if len(units[u]) > 1]
+        out.append(('Similar shots', ids, parts))
+    for n, u in enumerate(units):
+        if len(u) > 1 and not stacked(u):
+            out.append(('Same picture', sorted(u, key=lambda i: cover_key(by_id[i])), []))
+    out.sort(key=lambda g: (g[0] != 'Same picture', by_id[g[1][0]].get('localDateTime') or ''), reverse=False)
     return out

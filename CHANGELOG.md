@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0
+
+- Library cleanup now compares the pictures themselves. Each candidate photo gets a fingerprint of what it shows, and file names and times only suggest which photos to compare.
+- Two separate kinds of groups. **Same picture** is one frame saved several ways: RAW + JPEG, an export, or a copy. These are ticked by default. **Similar shots** are different frames taken moments apart that look alike, such as bursts. These are listed but not ticked until you choose.
+- Ticking a similar group stacks the whole burst. If it is left unticked, the same-picture groups inside it are still stacked on their own.
+- The preview strip shows how closely each photo matches the cover.
+- Fingerprints are saved, so only new or changed photos are compared on the next scan.
+
 ## 3.1.0
 
 - Library > Tools > Clean up the library replaces Smart stack. It scans the whole library and finds two kinds of groups: the same shot saved as RAW, JPEG and edits, and bursts or look-alike shots taken a moment apart on one camera.
