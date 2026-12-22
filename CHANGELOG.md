@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.5.1
+
+- Checkboxes no longer turn into a white bar that hides their text when you hover over them. Hovering now highlights the box and text in the app's colours.
+
 ## 3.5.0
 
 - Closing the window asks whether to keep PhotoSync Studio running in the system tray or quit, with an option to remember the choice. Change it later in Settings.
