@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.0
+
+- Update checks. The app looks for a newer release on GitHub at startup and every 6 hours. It shows what's new and offers Update now, Remind me later or Skip this version.
+- Settings > Software updates: ask me, install automatically, or don't check. Help > Check for updates… checks on demand.
+- Updates download over HTTPS, are checked against the size and checksum GitHub publishes, install silently, and reopen the app. An update waits until any running import finishes.
+
 ## 3.3.0
 
 - Duplicate review. A purple banner at the top of the app shows when there are possible duplicates to review. The app checks after connecting, after uploads and every 30 minutes.

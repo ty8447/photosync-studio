@@ -140,7 +140,13 @@ class Immich:
         ttk.Label(f, text='Server address (for example http://192.168.1.20:2283)').pack(anchor='w'); first = ttk.Entry(f, textvariable=url, width=62); first.pack(fill='x', pady=(2, 10))
         ttk.Label(f, text='API key').pack(anchor='w'); ttk.Entry(f, textvariable=key, show='•').pack(fill='x', pady=(2, 4))
         ttk.Label(f, text='Create a key in Immich under Account Settings > API Keys. It needs asset, album, stack and user read access; choosing all permissions is simplest. The key is stored encrypted for your Windows account.', style='Muted.TLabel', wraplength=440).pack(anchor='w')
-        ttk.Label(f, textvariable=note, wraplength=440, foreground=ACC).pack(anchor='w', pady=8); row = ttk.Frame(f); row.pack(fill='x')
+        ttk.Label(f, textvariable=note, wraplength=440, foreground=ACC).pack(anchor='w', pady=8)
+        updates = tk.StringVar(value=__import__('updater').MODES.get(self.config.values.get('updates', 'prompt')))
+        up = ttk.Frame(f); up.pack(fill='x', pady=(0, 10)); ttk.Label(up, text='Software updates').pack(side='left'); box = ttk.Combobox(up, textvariable=updates, values=list(__import__('updater').MODES.values()), state='readonly', width=34); box.pack(side='left', padx=8)
+        def set_updates(e=None):
+            modes = __import__('updater').MODES; self.config['updates'] = next(k for k, v in modes.items() if v == updates.get()); self.config.save()
+        box.bind('<<ComboboxSelected>>', set_updates); app.button(up, 'Check now', lambda: app.updater.check())
+        row = ttk.Frame(f); row.pack(fill='x')
         def keys_page():
             try: webbrowser.open(I.normalize_url(url.get()) + '/user-settings?isOpen=api-keys')
             except I.ImmichError as exc: note.set(str(exc))

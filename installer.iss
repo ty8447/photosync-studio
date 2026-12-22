@@ -1,4 +1,4 @@
-#define AppVersion "3.3.0"
+#define AppVersion "3.4.0"
 [Setup]
 AppId={{7C1B0C0E-5B0B-4C55-9D0B-6A6E1B7F2A31}
 AppName=PhotoSync Studio
@@ -35,3 +35,5 @@ Name: "{autodesktop}\PhotoSync Studio"; Filename: "{app}\PhotoSyncStudio.exe"; T
 
 [Run]
 Filename: "{app}\PhotoSyncStudio.exe"; Description: "Open PhotoSync Studio"; Flags: nowait postinstall skipifsilent
+; After an in-app update (a silent install) the app reopens by itself.
+Filename: "{app}\PhotoSyncStudio.exe"; Flags: nowait; Check: WizardSilent

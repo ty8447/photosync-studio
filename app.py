@@ -6,13 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 import queue, os, sys, csv, json, threading, subprocess, time, hashlib, math
 from PIL import Image, ImageTk, ImageDraw
 import engine as E
-import immich_ui
+import immich_ui, updater
 from collections import OrderedDict
 from PIL import ImageFilter
 from concurrent.futures import CancelledError
 
 from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE
-VERSION='3.3.0'
+VERSION='3.4.0'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 
 def star_points(x,y,r):
@@ -92,7 +92,7 @@ class Studio(tk.Tk):
         def bind_detail(w):
             w.bind('<MouseWheel>',lambda e:(self.detail_canvas.yview_scroll(-int(e.delta/120)*3,'units'),'break')[1]); w.bind('<Button-4>',lambda e:(self.detail_canvas.yview_scroll(-3,'units'),'break')[1]); w.bind('<Button-5>',lambda e:(self.detail_canvas.yview_scroll(3,'units'),'break')[1]); [bind_detail(c) for c in w.winfo_children()]
         bind_detail(body)
-        self.local_widgets=[w for w in self.pack_slaves() if w not in before and w is not footer]; self.immich=immich_ui.Immich(self,nav)
+        self.local_widgets=[w for w in self.pack_slaves() if w not in before and w is not footer]; self.immich=immich_ui.Immich(self,nav); self.updater=updater.Updater(self,self.immich.config,VERSION)
     def bind(self,sequence=None,func=None,add=None):
         # Photo shortcuts act on the local browser, so they pause on the Immich pages.
         if func is None or sequence in ('<Configure>','<F1>','<Control-k>'): return super().bind(sequence,func,add)
@@ -987,11 +987,11 @@ class Studio(tk.Tk):
         if not messagebox.askyesno('Reimport camera ratings',f'Read embedded ratings again for {len(rows):,} {scope}? This discards {count:,} local rating overrides in that scope, including intentional 0-star ratings. Favorites, flags and original files are unchanged. This cannot be undone.',parent=self): return
         self.store.clear_rating_overrides(rows); self.scan()
     def commands(self):
-        return [('Compare folders','F5',self.scan),('Scan inventory report','Ctrl+Shift+D',self.scan_report),('Search photos','Ctrl+F',self.focus_search),('Select all filtered','Ctrl+A',self.toggle_all),('Clear checked selection','Ctrl+Shift+A',self.clear_checks),('Select outliers','',self.select_outliers),('Delete selected photos','Delete',self.delete_dialog),('Batch rename prefix suffix','',lambda:self.file_action('rename')),('Move selected photos','',lambda:self.file_action('move')),('Copy / Lightroom export / XMP','',self.export_dialog),('Undo file operation','Ctrl+Z',self.undo),('Quarantine inventory','',self.quarantine_window),('Full-size image viewer','Enter',self.full),('Open in Explorer','',self.explorer),('Open in default photo editor','',self.open_current),('Analyze similar photos / bursts','',self.analysis),('Compare group','',self.compare),('Histogram and color breakdown','H / Ctrl+Shift+H',self.histogram_window),('Rule of thirds grid','G',self.toggle_grid),('Highlight and shadow clipping overlay','J',self.toggle_clip),('Export CSV report','',self.report),('Keyboard shortcuts','',self.shortcuts),('User guide','F1',self.help),('About PhotoSync Studio','',self.about),('Preferences','',self.preferences),('Find exact duplicates','',self.duplicates),('Reconcile matching filenames','',self.reconcile_view),('Rating filter','',self.rating_dialog),('Verify JPEG / RAW pairs','',self.verify_matches),('Capture date range','',self.date_dialog),('Switch JPEG / RAW preview','',self.switch_format),('Reimport camera ratings…','',self.reimport_ratings),('Camera metadata setup…','',self.metadata_help),('Import and upload','',lambda:self.immich.show('import')),('Immich library','',lambda:self.immich.show('library')),('Upload selected photos to Immich','',lambda:self.immich.upload_selected()),('Immich settings','',lambda:self.immich.settings())]
+        return [('Compare folders','F5',self.scan),('Scan inventory report','Ctrl+Shift+D',self.scan_report),('Search photos','Ctrl+F',self.focus_search),('Select all filtered','Ctrl+A',self.toggle_all),('Clear checked selection','Ctrl+Shift+A',self.clear_checks),('Select outliers','',self.select_outliers),('Delete selected photos','Delete',self.delete_dialog),('Batch rename prefix suffix','',lambda:self.file_action('rename')),('Move selected photos','',lambda:self.file_action('move')),('Copy / Lightroom export / XMP','',self.export_dialog),('Undo file operation','Ctrl+Z',self.undo),('Quarantine inventory','',self.quarantine_window),('Full-size image viewer','Enter',self.full),('Open in Explorer','',self.explorer),('Open in default photo editor','',self.open_current),('Analyze similar photos / bursts','',self.analysis),('Compare group','',self.compare),('Histogram and color breakdown','H / Ctrl+Shift+H',self.histogram_window),('Rule of thirds grid','G',self.toggle_grid),('Highlight and shadow clipping overlay','J',self.toggle_clip),('Export CSV report','',self.report),('Keyboard shortcuts','',self.shortcuts),('User guide','F1',self.help),('About PhotoSync Studio','',self.about),('Preferences','',self.preferences),('Find exact duplicates','',self.duplicates),('Reconcile matching filenames','',self.reconcile_view),('Rating filter','',self.rating_dialog),('Verify JPEG / RAW pairs','',self.verify_matches),('Capture date range','',self.date_dialog),('Switch JPEG / RAW preview','',self.switch_format),('Reimport camera ratings…','',self.reimport_ratings),('Camera metadata setup…','',self.metadata_help),('Import and upload','',lambda:self.immich.show('import')),('Immich library','',lambda:self.immich.show('library')),('Upload selected photos to Immich','',lambda:self.immich.upload_selected()),('Immich settings','',lambda:self.immich.settings()),('Check for updates…','',lambda:self.updater.check())]
     def build_menu(self):
         menu=tk.Menu(self); self.configure(menu=menu)
         commands=self.commands(); extras={'File':[('Preferences…','',self.preferences)],'View':[('Switch list / tiles','',lambda:(self.view_mode.set('Tiles' if self.view_mode.get()=='List' else 'List'),self.switch_view())),('Rating filter…','',self.rating_dialog),('Capture date range…','',self.date_dialog),('Switch JPEG / RAW preview','',self.switch_format)],'Tools':[('Find exact duplicates','',self.duplicates),('Reconcile matching filenames','',self.reconcile_view),('Verify JPEG / RAW pairs','',self.verify_matches),('Reimport camera ratings…','',self.reimport_ratings)],'Help':[('Search all commands…','Ctrl+K',self.command_palette),('Camera metadata setup…','',self.metadata_help)]}
-        for name,items in [('File',[0,6,7,8,9,10,11,20]),('View',[2,3,4,5,12,13,14,17,18,19]),('Tools',[15,16]),('Immich',[-4,-3,-2,-1]),('Help',[1,21,22,23])]:
+        for name,items in [('File',[0,6,7,8,9,10,11,20]),('View',[2,3,4,5,12,13,14,17,18,19]),('Tools',[15,16]),('Immich',[-5,-4,-3,-2]),('Help',[1,21,22,23,-1])]:
             sub=tk.Menu(menu,tearoff=False); menu.add_cascade(label=name,menu=sub)
             for label,key,fn in [commands[i] for i in items]+extras.get(name,[]): sub.add_command(label=label,accelerator=key,command=fn)
     def command_palette(self):
