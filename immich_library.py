@@ -1,5 +1,6 @@
 """The Immich library page: sidebar, lazy photo grid, inspector, and library-wide tools."""
 from __future__ import annotations
+import loading
 import glob, io, os, subprocess, threading, time, webbrowser
 import tkinter as tk
 from collections import OrderedDict
@@ -118,7 +119,7 @@ class LibraryPage:
         keys = [('<Control-a>', self.select_all), ('<Escape>', self.select_none), ('<Delete>', self.trash), ('f', self.toggle_favorite), ('<Return>', self.open), ('<space>', self.open), ('<Left>', lambda: self.step(-1)), ('<Right>', lambda: self.step(1)), ('<Up>', lambda: self.step(-self.cols)), ('<Down>', lambda: self.step(self.cols))]
         keys += [(str(n), lambda n=n: self.rate(n)) for n in range(6)]
         for key, fn in keys: c.bind(key, lambda e, fn=fn: (fn(), 'break')[1])
-        self.build_inspector(); self.overlay = __import__('loading').Overlay(box)
+        self.build_inspector(); self.overlay = loading.Overlay(box)
 
     # Sidebar ------------------------------------------------------------------
     def extras(self): return getattr(self, 'people', []), getattr(self, 'tag_list', [])
@@ -615,7 +616,7 @@ class ToolWindow(tk.Toplevel):
         bottom = ttk.Frame(f); bottom.pack(side='bottom', fill='x', pady=(8, 0)); self.state = tk.StringVar(); ttk.Label(bottom, textvariable=self.state, style='Muted.TLabel').pack(side='left', fill='x', expand=True); self.bar = ttk.Progressbar(bottom, length=200); self.bar.pack(side='left', padx=8)
         self.apply = page.app.button(bottom, 'Apply', self.run_apply, 'Accent.TButton', side='right'); self.apply.state(['disabled']); page.app.button(bottom, 'Close', self.destroy, side='right').configure(width=8)
         sb.pack(side='right', fill='y'); self.table.pack(fill='both', expand=True); self.protocol('WM_DELETE_WINDOW', self.destroy); self.assets = None
-        self.cover = __import__('loading').Overlay(self.table); self.cover.show('Reading your library…')
+        self.cover = loading.Overlay(self.table); self.cover.show('Reading your library…')
 
     def destroy(self): self.cancel.set(); super().destroy()
 

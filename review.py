@@ -1,5 +1,6 @@
 """Duplicate review: a queue of cards, each comparing two or more copies of one picture side by side."""
 from __future__ import annotations
+import loading
 import io, threading, time
 import tkinter as tk
 from pathlib import PurePosixPath
@@ -90,7 +91,7 @@ class ReviewCenter(tk.Toplevel):
         b(bar, "Apply suggestion to all shown…", self.apply_all, side='right')
         for k, fn in (('<Left>', lambda: self.go(-1)), ('<Right>', lambda: self.go(1)), ('s', lambda: self.go(1)), ('k', self.keep_all), ('t', self.stack), ('<Escape>', self.destroy)): self.bind(k, lambda e, fn=fn: fn())
         for n in range(4): self.bind(str(n + 1), lambda e, n=n: self.keep_only(n))
-        self.loading = __import__('loading').Overlay(self.cards)
+        self.loading = loading.Overlay(self.cards)
         if items is None: self.all = []; self.items = []; self.loading.show('Looking for duplicates across your library…\nThis runs in the background, so you can keep using the app.'); self.head.set('Looking for duplicates…')
         else: self.filter()
         self.focus_set()
