@@ -312,6 +312,7 @@ class Ledger:
             self.db.execute('create table if not exists hashes (path text primary key, size int, mtime int, sha1 text)')
             self.db.execute('create table if not exists uploads (account text, sha1 text, asset text, time text, primary key(account, sha1))')
             self.db.execute('create table if not exists prints (asset text primary key, checksum text, phash text, dhash text)')
+            self.db.execute('create table if not exists dismissed (key text primary key)')
 
     def sha1(self, path):
         st = path.stat()
@@ -347,6 +348,12 @@ class Ledger:
 
     def save_prints(self, rows):
         with self.lock, self.db: self.db.executemany('insert or replace into prints values (?,?,?,?)', rows)
+
+    def dismissed(self):
+        with self.lock: return {k for (k,) in self.db.execute('select key from dismissed')}
+
+    def dismiss(self, key):
+        with self.lock, self.db: self.db.execute('insert or ignore into dismissed values (?)', (key,))
 
     def close(self): self.db.close()
 

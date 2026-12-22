@@ -32,7 +32,7 @@ The key is encrypted for your Windows account and is only sent to your server. U
 | **☁️ Immich library** | Browse your whole collection by album, person or tag. Smart search, filter by rating, and see camera details. Rate, tag, stack, archive, share or trash many photos at once. |
 | **🧩 Smart stacking** | RAW, JPEG and edited versions are stacked on upload. A library cleanup compares the pictures themselves to find the same frame saved several ways, plus bursts of similar shots, and lets you review each group before stacking. |
 | **🎨 Edit round trip** | Open originals in Lightroom, Photoshop, Capture One, darktable or any editor. Saved edits upload and stack automatically. |
-| **🧹 Library cleanup** | Make albums from folders and review duplicates side by side.
+| **🧹 Library cleanup** | Make albums from folders. A review banner flags duplicates, which you compare side by side or full screen with a difference view, then keep, trash, stack or skip.
 
 Folder sync is one way, from the PC to Immich. Deleting a file on either side never deletes it on the other.
 

@@ -587,7 +587,7 @@ class LibraryPage:
     def tools_menu(self):
         if not self.hub.need(self.tools_menu): return
         m = tk.Menu(self.app, tearoff=False)
-        m.add_command(label='Clean up the library (smart stacking)…', command=lambda: Cleanup(self)); m.add_command(label='Albums from folders…', command=lambda: FolderAlbums(self)); m.add_command(label='Review duplicates…', command=lambda: Duplicates(self))
+        m.add_command(label='Clean up the library (smart stacking)…', command=lambda: Cleanup(self)); m.add_command(label='Albums from folders…', command=lambda: FolderAlbums(self)); m.add_command(label='Review duplicates…', command=self.hub.open_reviews)
         m.add_separator(); m.add_command(label='Refresh albums, people and tags', command=lambda: (self.hub.refresh_albums(), self.load_sidebar())); m.add_command(label='Server storage', command=self.storage); self.popup(m)
 
     def storage(self):
@@ -795,84 +795,6 @@ class FolderAlbums(ToolWindow):
         def job(name, ids):
             album = existing.get(name.casefold()) or self.client.create_album(name)['id']; self.client.add_to_album(album, ids)
         self.run_jobs('Album', [lambda n=n, ids=ids: job(n, ids) for n, ids in self.albums.items()], f'Updated {len(self.albums):,} albums.')
-
-
-class Duplicates(tk.Toplevel):
-    """Step through Immich's duplicate groups and keep, stack or dismiss each."""
-    def __init__(self, page):
-        super().__init__(page.app); self.page = page; self.hub = page.hub; self.client = page.hub.client; self.groups = []; self.index = 0; self.keep = set(); self.images = []; self.title('Review duplicates'); self.geometry('1180x700'); self.configure(bg=BG)
-        f = ttk.Frame(self, padding=14); f.pack(fill='both', expand=True); self.head = tk.StringVar(value='Loading duplicates…'); ttk.Label(f, textvariable=self.head, style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(f, text='Immich found these as visually identical. Click photos to choose what to keep (highlighted). Trashed photos can be restored from Trash.', style='Muted.TLabel').pack(anchor='w', pady=(2, 8))
-        self.canvas = tk.Canvas(f, bg=BG, highlightthickness=0); self.canvas.pack(fill='both', expand=True); self.canvas.bind('<Button-1>', self.click); self.canvas.bind('<Configure>', lambda e: self.draw())
-        bar = ttk.Frame(f); bar.pack(fill='x', pady=(8, 0)); b = page.app.button
-        b(bar, '‹ Previous', lambda: self.go(-1)); b(bar, 'Next ›', lambda: self.go(1)); b(bar, 'Keep selected, trash the rest', self.resolve, 'Accent.TButton'); b(bar, 'Stack them', self.stack); b(bar, 'Not duplicates', self.dismiss)
-        b(bar, "Apply Immich's suggestion to all…", self.resolve_all, 'Danger.TButton', side='right')
-        for k, fn in (('<Left>', lambda: self.go(-1)), ('<Right>', lambda: self.go(1)), ('<Return>', self.resolve), ('s', self.stack), ('n', self.dismiss)): self.bind(k, lambda e, fn=fn: fn())
-        self.hub.run(self.client.duplicates, self.loaded, lambda m: self.winfo_exists() and self.head.set(m))
-
-    def loaded(self, groups):
-        if not self.winfo_exists(): return
-        self.groups = [g for g in groups if len(g['assets']) > 1]; self.index = 0; self.show()
-
-    def show(self):
-        if not self.groups: self.head.set('No duplicates left. 🎉'); self.canvas.delete('all'); return
-        self.index = max(0, min(self.index, len(self.groups) - 1)); g = self.groups[self.index]; self.keep = set(g.get('suggestedKeepAssetIds') or [g['assets'][0]['id']]); self.images = [None] * len(g['assets'])
-        self.head.set(f'Duplicate group {self.index + 1:,} of {len(self.groups):,}'); self.draw(); token = id(g)
-        for n, a in enumerate(g['assets']):
-            def load(a=a): im = ImageOps.exif_transpose(Image.open(io.BytesIO(self.client.thumbnail(a['id'], 'preview')))).convert('RGB'); im.thumbnail((360, 300)); return im
-            def done(im, n=n):
-                if self.winfo_exists() and self.groups and id(self.groups[self.index]) == token: self.images[n] = ImageTk.PhotoImage(im, master=self); self.draw()
-            self.hub.run(load, done, lambda m: None, self.hub.thumbs)
-
-    def draw(self):
-        c = self.canvas; c.delete('all')
-        if not self.groups: return
-        g = self.groups[self.index]; n = len(g['assets']); w = max(200, min(380, c.winfo_width() // max(1, n)))
-        for i, a in enumerate(g['assets']):
-            x = i * w; ex = a.get('exifInfo') or {}; on = a['id'] in self.keep
-            c.create_rectangle(x + 4, 4, x + w - 4, 470, fill=BLUE if on else PANEL, outline=ACC if on else PANEL, width=3)
-            if self.images[i]: c.create_image(x + w // 2, 160, image=self.images[i])
-            info = [a.get('originalFileName', ''), f"{ex.get('exifImageWidth') or '?'} × {ex.get('exifImageHeight') or '?'}   {(ex.get('fileSizeInByte') or 0) / 1e6:.1f} MB", (a.get('localDateTime') or '')[:16].replace('T', ' '), a.get('originalPath', ''), 'KEEP' if on else 'trash']
-            c.create_text(x + 14, 330, text='\n'.join(info), anchor='nw', fill=FG if on else MUTED, width=w - 28, font=(FONT, 9))
-
-    def click(self, e):
-        if not self.groups: return
-        g = self.groups[self.index]; w = max(200, min(380, self.canvas.winfo_width() // len(g['assets']))); i = int(e.x // w)
-        if i < len(g['assets']): self.keep ^= {g['assets'][i]['id']}; self.draw()
-
-    def go(self, d): self.index += d; self.show()
-
-    def finish(self, fn, label):
-        g = self.groups[self.index]
-        def done(_):
-            if self.winfo_exists(): self.groups.pop(self.index); self.show(); self.page.stale = True
-            self.page.app.status.set(label)
-        self.hub.run(lambda: fn(g), done)
-
-    def resolve(self):
-        if not self.groups or not self.keep: return
-        keep = list(self.keep); self.finish(lambda g: self.client.resolve_duplicates([{'duplicateId': g['duplicateId'], 'keepAssetIds': keep, 'trashAssetIds': [a['id'] for a in g['assets'] if a['id'] not in self.keep]}]), 'Duplicate resolved.')
-
-    def dismiss(self):
-        if self.groups: self.finish(lambda g: self.client.resolve_duplicates([{'duplicateId': g['duplicateId'], 'keepAssetIds': [a['id'] for a in g['assets']], 'trashAssetIds': []}]), 'Marked as not duplicates.')
-
-    def stack(self):
-        if not self.groups: return
-        def fn(g):
-            order = sorted(g['assets'], key=lambda a: (a['id'] not in self.keep, S.rank(a['originalFileName']))); self.client.stack([a['id'] for a in order])
-            self.client.resolve_duplicates([{'duplicateId': g['duplicateId'], 'keepAssetIds': [a['id'] for a in g['assets']], 'trashAssetIds': []}])
-        self.finish(fn, 'Stacked.')
-
-    def resolve_all(self):
-        groups = [g for g in self.groups if g.get('suggestedKeepAssetIds')]
-        if not groups: return
-        trash = sum(len(g['assets']) - len(g['suggestedKeepAssetIds']) for g in groups)
-        if not messagebox.askyesno('Resolve all duplicates', f"Keep Immich's suggested photo in all {len(groups):,} groups and move {trash:,} others to the trash?\n\nImmich suggests the largest, most detailed file. You can restore from Trash until it is emptied.", parent=self): return
-        body = [{'duplicateId': g['duplicateId'], 'keepAssetIds': g['suggestedKeepAssetIds'], 'trashAssetIds': [a['id'] for a in g['assets'] if a['id'] not in g['suggestedKeepAssetIds']]} for g in groups]
-        def done(_):
-            if self.winfo_exists(): self.groups = [g for g in self.groups if not g.get('suggestedKeepAssetIds')]; self.show()
-            self.page.app.status.set(f'Resolved {len(groups):,} duplicate groups.'); self.page.stale = True
-        self.hub.run(lambda: self.client.resolve_duplicates(body), done)
 
 
 class Preview(tk.Toplevel):

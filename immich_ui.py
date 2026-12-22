@@ -11,6 +11,7 @@ from PIL import Image, ImageTk, ImageOps
 import engine as E
 import immich_api as I
 from immich_library import LibraryPage
+import review
 
 from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE, GOLD
 
@@ -29,6 +30,11 @@ class Immich:
         ttk.Frame(nav, width=24).pack(side='left')
         for key, text in (('import', 'Import'), ('local', 'Cull'), ('library', 'Library')):
             b = ttk.Button(nav, text=text, style='Nav.TButton', command=lambda k=key: self.show(k), takefocus=False); b.pack(side='left'); self.tabs[key] = b
+        self.banner = tk.Frame(app, bg=review.BANNER, cursor='hand2'); self.banner_text = tk.StringVar(); self.reviews = None; self.review_job = None
+        tk.Label(self.banner, textvariable=self.banner_text, bg=review.BANNER, fg='white', font=('Segoe UI', 10, 'bold'), padx=18, pady=7).pack(side='left')
+        tk.Button(self.banner, text='Review now', command=self.open_reviews, bg='white', fg=review.BANNER, relief='flat', font=('Segoe UI', 9, 'bold'), padx=12, cursor='hand2').pack(side='right', padx=14, pady=4)
+        for w in (self.banner, *self.banner.winfo_children()[:1]): w.bind('<Button-1>', lambda e: self.open_reviews())
+        self.nav_frame = nav
         app.button(nav, 'Settings', self.settings, side='right'); ttk.Label(nav, textvariable=self.state, style='Muted.TLabel').pack(side='right', padx=10)
         self.import_page = ImportPage(self); self.library = LibraryPage(self); self.pages = {'import': self.import_page, 'library': self.library}; self.hidden = []
         self.mark_tab(); app.after(40, self.pump); app.after(300, lambda: self.connect(quiet=True)); app.after(15000, self.import_page.auto_tick)
@@ -95,10 +101,31 @@ class Immich:
 
     def connected(self, client):
         self.client = client; self.state.set(f"Immich {client.version}  •  {client.user.get('name') or client.user.get('email', '')}")
-        self.refresh_albums(); self.library.reset(); self.library.load_sidebar()
+        self.refresh_albums(); self.library.reset(); self.library.load_sidebar(); self.check_reviews()
         if self.view == 'library': self.library.reload()
         calls, self.waiting = self.waiting, []
         for fn in calls: fn()
+
+    # Reviews -----------------------------------------------------------------
+    def check_reviews(self):
+        """Look for duplicates in the background now and every 30 minutes; show the banner when there are some."""
+        if self.review_job: self.app.after_cancel(self.review_job)
+        self.review_job = self.app.after(30 * 60 * 1000, self.check_reviews)
+        client = self.client
+        if not client or self.closed: return
+        def done(items): self.reviews = items; self.reviews_changed(len(items))
+        self.run(lambda: review.find_reviews(client, self.ledger), done, lambda m: self.app.status.set('Duplicate check: ' + m))
+
+    def reviews_changed(self, count):
+        if count:
+            self.banner_text.set(f'🔔  {count:,} possible duplicate{"s" if count != 1 else ""} to review: keep the best copy, stack them, or skip for now.')
+            if not self.banner.winfo_ismapped(): self.banner.pack(fill='x', after=self.nav_frame)
+        else: self.banner.pack_forget()
+
+    def open_reviews(self):
+        if not self.need(self.open_reviews): return
+        if self.reviews is None: self.app.status.set('Looking for duplicates… the review opens when the check finishes.'); self.waiting_review = True; client = self.client; self.run(lambda: review.find_reviews(client, self.ledger), lambda items: (setattr(self, 'reviews', items), self.reviews_changed(len(items)), review.ReviewCenter(self, items))); return
+        review.ReviewCenter(self, self.reviews)
 
     def refresh_albums(self):
         def done(albums):
@@ -227,7 +254,7 @@ class ImportPage:
             if len(res.errors) > 50: self.write(f'    and {len(res.errors) - 50} more')
             if dest and res.local: self.last_local = dest; self.review.state(['!disabled'])
             if not auto and not res.canceled and not res.errors: self.clear_selection()
-            if res.uploaded: self.hub.library.stale = True; self.hub.refresh_albums()
+            if res.uploaded: self.hub.library.stale = True; self.hub.refresh_albums(); self.hub.check_reviews()
         def failed(message):
             self.finish(); self.status.set(message); self.write(message)
             if not auto: messagebox.showerror('Import', message, parent=self.app)

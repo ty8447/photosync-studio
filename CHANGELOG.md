@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.3.0
+
+- Duplicate review. A purple banner at the top of the app shows when there are possible duplicates to review. The app checks after connecting, after uploads and every 30 minutes.
+- Finds Immich's own duplicate groups plus copies matched by picture fingerprint, whether the file types are the same or different. A filter switches between copies and different file types such as RAW + JPEG.
+- Copies are shown side by side as cards with name, capture date, size, pixels, type, camera, rating, upload date and location. Details that differ are highlighted, and the suggested copy to keep is marked.
+- Actions: keep only one, mark several for trash, keep all as not duplicates (it will not come back), stack them, or skip for now. Each copy can also be added to an album or have its original saved to a folder on this PC. Apply the suggestion to every group shown at once.
+- Click a photo for full-screen, full-resolution view. Space flips between the copies, and D shows a difference image where any change appears bright.
+- Keys: arrows move between cards, S skips, K keeps all, T stacks, and 1 to 4 keep only that photo.
+
 ## 3.2.0
 
 - Library cleanup now compares the pictures themselves. Each candidate photo gets a fingerprint of what it shows, and file names and times only suggest which photos to compare.
