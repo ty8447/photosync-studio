@@ -46,6 +46,20 @@ def find_reviews(client, ledger, cancel=lambda: False):
     return out
 
 
+KEEP = ('id', 'originalFileName', 'localDateTime', 'originalMimeType', 'createdAt', 'originalPath', 'isFavorite', 'checksum')
+EXIF = ('exifImageWidth', 'exifImageHeight', 'fileSizeInByte', 'make', 'model', 'rating')
+
+
+def scan_in_process(url, key, base):
+    """Entry point for a child process: the check is heavy Python work that would make the window stutter."""
+    client = I.Client(url, key).connect(); ledger = I.Ledger(base)
+    try: items = find_reviews(client, ledger)
+    finally: ledger.close()
+    for item in items:  # Send back only what the cards show, to keep the transfer small.
+        item['assets'] = [{**{k: a.get(k) for k in KEEP}, 'exifInfo': {k: (a.get('exifInfo') or {}).get(k) for k in EXIF}} for a in item['assets']]
+    return items
+
+
 def best(assets):
     """The copy to keep: most pixels, then a RAW, then the biggest file, then rated or favorite."""
     def score(a):
@@ -76,7 +90,14 @@ class ReviewCenter(tk.Toplevel):
         b(bar, "Apply suggestion to all shown…", self.apply_all, side='right')
         for k, fn in (('<Left>', lambda: self.go(-1)), ('<Right>', lambda: self.go(1)), ('s', lambda: self.go(1)), ('k', self.keep_all), ('t', self.stack), ('<Escape>', self.destroy)): self.bind(k, lambda e, fn=fn: fn())
         for n in range(4): self.bind(str(n + 1), lambda e, n=n: self.keep_only(n))
-        self.filter(); self.focus_set()
+        self.loading = __import__('loading').Overlay(self.cards)
+        if items is None: self.all = []; self.items = []; self.loading.show('Looking for duplicates across your library…\nThis runs in the background, so you can keep using the app.'); self.head.set('Looking for duplicates…')
+        else: self.filter()
+        self.focus_set()
+
+    def fill(self, items):
+        if not self.winfo_exists(): return
+        self.loading.hide(); self.all = items; self.filter()
 
     # Queue -------------------------------------------------------------------
     def filter(self):
@@ -95,7 +116,8 @@ class ReviewCenter(tk.Toplevel):
         self.index = min(self.index, max(0, len(self.items) - 1)); self.note.set(message); self.hub.reviews_changed(len(self.all)); self.hub.library.stale = True; self.show()
 
     def show(self):
-        for w in self.cards.winfo_children(): w.destroy()
+        for w in self.cards.winfo_children():
+            if w is not getattr(self.loading, 'frame', None): w.destroy()
         self.marked = set(); item = self.item
         self.head.set(f'{len(self.items):,} to review' + (f'   •   card {self.index + 1:,}' if item else '') if self.items else 'All done. Nothing left to review.')
         if not item: return
@@ -104,7 +126,7 @@ class ReviewCenter(tk.Toplevel):
             col = ttk.Frame(self.cards, style='Panel.TFrame', padding=10); col.grid(row=0, column=n, sticky='nsew', padx=6); self.cards.columnconfigure(n, weight=1, uniform='c'); self.cards.rowconfigure(0, weight=1)
             tag = f'{n + 1}  •  ' + ('SUGGESTED KEEP' if a['id'] in keep else item['source'].upper())
             ttk.Label(col, text=tag, style='Panel.TLabel', foreground=ACC if a['id'] in keep else MUTED, font=(FONT, 9, 'bold')).pack(anchor='w')
-            c = tk.Canvas(col, bg='#0b0c0e', highlightthickness=0, height=360, cursor='hand2'); c.pack(fill='x', pady=6); c.bind('<Button-1>', lambda e, n=n: FullView(self, assets, n)); c.bind('<Configure>', lambda e, c=c, a=a: self.paint(c, a))
+            c = tk.Canvas(col, bg='#0b0c0e', highlightthickness=0, height=360, cursor='hand2'); c.create_text(10, 10, text='Loading…', fill=MUTED, anchor='nw'); c.pack(fill='x', pady=6); c.bind('<Button-1>', lambda e, n=n: FullView(self, assets, n)); c.bind('<Configure>', lambda e, c=c, a=a: self.paint(c, a))
             rows = describe(a); others = [describe(x) for x in assets if x is not a]
             grid = ttk.Frame(col, style='Panel.TFrame'); grid.pack(fill='x')
             for r, (label, value) in enumerate(rows):

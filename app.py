@@ -12,7 +12,7 @@ from PIL import ImageFilter
 from concurrent.futures import CancelledError
 
 from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE
-VERSION='3.4.0'
+VERSION='3.4.1'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 
 def star_points(x,y,r):
@@ -1149,4 +1149,5 @@ class Compare(tk.Toplevel):
         self.app.store.mark(r,r.rating_source=='Local override'); self.app.refresh(); self.draw()
 
 if __name__=='__main__':
+    import multiprocessing; multiprocessing.freeze_support()  # The duplicate check runs in a child process.
     Studio().mainloop()

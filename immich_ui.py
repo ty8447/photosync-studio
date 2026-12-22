@@ -30,9 +30,11 @@ class Immich:
         ttk.Frame(nav, width=24).pack(side='left')
         for key, text in (('import', 'Import'), ('local', 'Cull'), ('library', 'Library')):
             b = ttk.Button(nav, text=text, style='Nav.TButton', command=lambda k=key: self.show(k), takefocus=False); b.pack(side='left'); self.tabs[key] = b
-        self.banner = tk.Frame(app, bg=review.BANNER, cursor='hand2'); self.banner_text = tk.StringVar(); self.reviews = None; self.review_job = None
-        tk.Label(self.banner, textvariable=self.banner_text, bg=review.BANNER, fg='white', font=('Segoe UI', 10, 'bold'), padx=18, pady=7).pack(side='left')
-        tk.Button(self.banner, text='Review now', command=self.open_reviews, bg='white', fg=review.BANNER, relief='flat', font=('Segoe UI', 9, 'bold'), padx=12, cursor='hand2').pack(side='right', padx=14, pady=4)
+        # The banner sits in a holder that grows from nothing, so it slides in instead of popping up.
+        self.banner_box = tk.Frame(app, bg=BG, height=0); self.banner_box.pack_propagate(False); self.banner_height = 0; self.slide_job = None
+        self.banner = tk.Frame(self.banner_box, bg=review.BANNER, cursor='hand2'); self.banner.pack(fill='both', expand=True, padx=18, pady=(4, 10)); self.banner_text = tk.StringVar(); self.reviews = None; self.review_job = None; self.review_future = None; self.review_window = None
+        tk.Label(self.banner, textvariable=self.banner_text, bg=review.BANNER, fg='white', font=('Segoe UI', 11, 'bold'), padx=20, pady=12).pack(side='left')
+        tk.Button(self.banner, text='Review now', command=self.open_reviews, bg='white', fg=review.BANNER, activebackground='#ece8ff', relief='flat', font=('Segoe UI', 10, 'bold'), padx=16, pady=4, cursor='hand2').pack(side='right', padx=16, pady=10)
         for w in (self.banner, *self.banner.winfo_children()[:1]): w.bind('<Button-1>', lambda e: self.open_reviews())
         self.nav_frame = nav
         app.button(nav, 'Settings', self.settings, side='right'); ttk.Label(nav, textvariable=self.state, style='Muted.TLabel').pack(side='right', padx=10)
@@ -112,20 +114,46 @@ class Immich:
         if self.review_job: self.app.after_cancel(self.review_job)
         self.review_job = self.app.after(30 * 60 * 1000, self.check_reviews)
         client = self.client
-        if not client or self.closed: return
-        def done(items): self.reviews = items; self.reviews_changed(len(items))
-        self.run(lambda: review.find_reviews(client, self.ledger), done, lambda m: self.app.status.set('Duplicate check: ' + m))
+        if not client or self.closed or (self.review_future and not self.review_future.done()): return
+        # The check is heavy (reading and comparing the whole library), so it runs in its own process
+        # after the library has had a few seconds to load; the window stays responsive throughout.
+        def start():
+            if self.closed: return
+            from concurrent.futures import ProcessPoolExecutor
+            import multiprocessing
+            if not getattr(self, 'processes', None): self.processes = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn'))
+            self.review_future = self.processes.submit(review.scan_in_process, client.url, client.key, str(self.app.store.base)); self.watch_reviews()
+        self.app.after(3000, start)
+
+    def watch_reviews(self):
+        f = self.review_future
+        if self.closed or not f: return
+        if not f.done(): self.app.after(400, self.watch_reviews); return
+        try: items = f.result()
+        except Exception as exc: self.app.status.set(f'Duplicate check: {exc}'); return
+        self.reviews = items; self.reviews_changed(len(items))
+        if self.review_window and self.review_window.winfo_exists(): self.review_window.fill(items)
 
     def reviews_changed(self, count):
-        if count:
-            self.banner_text.set(f'🔔  {count:,} possible duplicate{"s" if count != 1 else ""} to review: keep the best copy, stack them, or skip for now.')
-            if not self.banner.winfo_ismapped(): self.banner.pack(fill='x', after=self.nav_frame)
-        else: self.banner.pack_forget()
+        if count: self.banner_text.set(f'🔔  {count:,} possible duplicate{"s" if count != 1 else ""} to review: keep the best copy, stack them, or skip for now.')
+        self.slide(62 if count else 0)
+
+    def slide(self, target):
+        """Ease the banner open or closed over about a quarter of a second."""
+        if self.slide_job: self.app.after_cancel(self.slide_job); self.slide_job = None
+        if not self.banner_box.winfo_ismapped() and target: self.banner_box.pack(fill='x', after=self.nav_frame)
+        step = target - self.banner_height
+        if abs(step) <= 1:
+            self.banner_height = target; self.banner_box.configure(height=max(1, target))
+            if not target: self.banner_box.pack_forget()
+            return
+        self.banner_height += max(1, abs(step) // 3) * (1 if step > 0 else -1); self.banner_box.configure(height=self.banner_height); self.slide_job = self.app.after(16, lambda: self.slide(target))
 
     def open_reviews(self):
         if not self.need(self.open_reviews): return
-        if self.reviews is None: self.app.status.set('Looking for duplicates… the review opens when the check finishes.'); self.waiting_review = True; client = self.client; self.run(lambda: review.find_reviews(client, self.ledger), lambda items: (setattr(self, 'reviews', items), self.reviews_changed(len(items)), review.ReviewCenter(self, items))); return
-        review.ReviewCenter(self, self.reviews)
+        if self.review_window and self.review_window.winfo_exists(): self.review_window.lift(); return
+        self.review_window = review.ReviewCenter(self, self.reviews)
+        if self.reviews is None and not (self.review_future and not self.review_future.done()): self.check_reviews()
 
     def refresh_albums(self):
         def done(albums):
@@ -179,6 +207,7 @@ class Immich:
     def close(self):
         """Return False if the user wants to keep the app open."""
         if self.import_page.active and not messagebox.askyesno('Import running', 'An import or upload is still running. Stop it and exit?\n\nFinished files are kept; the rest can be continued later.', parent=self.app): return False
+        if getattr(self, 'processes', None): self.processes.shutdown(wait=False, cancel_futures=True)
         self.import_page.stop.set(); self.library.stop.set(); self.closed = True; self.import_page.remember(); self.pool.shutdown(wait=False, cancel_futures=True); self.thumbs.shutdown(wait=False, cancel_futures=True)
         if not self.import_page.active: self.ledger.close()
         return True

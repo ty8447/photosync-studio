@@ -118,7 +118,7 @@ class LibraryPage:
         keys = [('<Control-a>', self.select_all), ('<Escape>', self.select_none), ('<Delete>', self.trash), ('f', self.toggle_favorite), ('<Return>', self.open), ('<space>', self.open), ('<Left>', lambda: self.step(-1)), ('<Right>', lambda: self.step(1)), ('<Up>', lambda: self.step(-self.cols)), ('<Down>', lambda: self.step(self.cols))]
         keys += [(str(n), lambda n=n: self.rate(n)) for n in range(6)]
         for key, fn in keys: c.bind(key, lambda e, fn=fn: (fn(), 'break')[1])
-        self.build_inspector()
+        self.build_inspector(); self.overlay = __import__('loading').Overlay(box)
 
     # Sidebar ------------------------------------------------------------------
     def extras(self): return getattr(self, 'people', []), getattr(self, 'tag_list', [])
@@ -196,11 +196,13 @@ class LibraryPage:
     def reload(self):
         if not self.hub.need(self.reload): return
         self.reset(); self.stale = False; token = self.token; client = self.hub.client; opts = self.choices(); self.info.set('Loading…'); self.canvas.yview_moveto(0)
+        self.overlay.show('Loading your library…')
         def ready(feed):
             if token != self.token: return
             self.feed = feed; self.layout()
+            if not feed.items or feed.all_loaded(): self.overlay.hide()
         def failed(message):
-            if token == self.token: self.info.set(message)
+            if token == self.token: self.overlay.hide(); self.info.set(message)
         self.hub.run(lambda: self.make_feed(client, **opts), ready, failed)
 
     def ensure(self, index):
@@ -208,9 +210,9 @@ class LibraryPage:
         if part is None: return
         token = self.token
         def done(_):
-            if token == self.token: self.layout()
+            if token == self.token: self.overlay.hide(); self.layout()
         def failed(message):
-            if token == self.token: self.info.set(message)
+            if token == self.token: self.overlay.hide(); self.info.set(message)
         self.hub.run(lambda: feed.fetch(part), done, failed)
 
     # Grid -----------------------------------------------------------------------
@@ -613,11 +615,14 @@ class ToolWindow(tk.Toplevel):
         bottom = ttk.Frame(f); bottom.pack(side='bottom', fill='x', pady=(8, 0)); self.state = tk.StringVar(); ttk.Label(bottom, textvariable=self.state, style='Muted.TLabel').pack(side='left', fill='x', expand=True); self.bar = ttk.Progressbar(bottom, length=200); self.bar.pack(side='left', padx=8)
         self.apply = page.app.button(bottom, 'Apply', self.run_apply, 'Accent.TButton', side='right'); self.apply.state(['disabled']); page.app.button(bottom, 'Close', self.destroy, side='right').configure(width=8)
         sb.pack(side='right', fill='y'); self.table.pack(fill='both', expand=True); self.protocol('WM_DELETE_WINDOW', self.destroy); self.assets = None
+        self.cover = __import__('loading').Overlay(self.table); self.cover.show('Reading your library…')
 
     def destroy(self): self.cancel.set(); super().destroy()
 
     def note(self, text, n=0, total=0):
-        if self.winfo_exists(): self.state.set(text); self.bar.configure(maximum=max(1, total), value=n)
+        if self.winfo_exists():
+            self.state.set(text); self.bar.configure(maximum=max(1, total), value=n)
+            if self.cover.visible: self.cover.text.set(text + ('' if '…' in text or ' of ' in text else '\n\nClose this window to try again later.'))
 
     def read_library(self, then, filters=None, extra=None):
         def progress(n, total): self.hub.queue.put((lambda a: self.note(f'Reading your library: {a[0]:,} of {a[1]:,}', *a), (n, total)))
@@ -712,7 +717,7 @@ class Cleanup(ToolWindow):
     def scan(self):
         if self.prints is None: return
         self.plan = S.visual_plan(self.assets, self.prints, self.stack_of, self.gap_value(), S.SIMILAR[self.sim.get()], self.find_similar.get())
-        self.on = {n for n, g in enumerate(self.plan) if g[0] == 'Same picture'}; self.table.delete(*self.table.get_children())
+        self.on = {n for n, g in enumerate(self.plan) if g[0] == 'Same picture'}; self.cover.hide(); self.table.delete(*self.table.get_children())
         for n, (kind, ids, parts) in enumerate(self.plan[:25000]):
             a = self.by_id[ids[0]]; files = ', '.join(self.by_id[i]['originalFileName'] for i in ids[:12]) + (' …' if len(ids) > 12 else '')
             self.table.insert('', 'end', iid=str(n), values=('✓' if n in self.on else '', kind, a['originalFileName'], len(ids), (a.get('localDateTime') or '')[:16].replace('T', ' '), files), tags=('similar',) if kind != 'Same picture' else ())
@@ -784,7 +789,7 @@ class FolderAlbums(ToolWindow):
         if self.assets is None: return
         levels = {'Last folder': 1, 'Last 2 folders': 2, 'Last 3 folders': 3}.get(self.levels.get(), 0)
         self.albums = {k: v for k, v in S.folder_albums(self.assets, levels, self.sep.get(), [s.strip() for s in self.skip.get().split(',') if s.strip()]).items() if len(v) >= max(1, int(self.min.get() or 1))}
-        have = {a['albumName'].casefold() for a in self.hub.albums}; self.table.delete(*self.table.get_children())
+        have = {a['albumName'].casefold() for a in self.hub.albums}; self.cover.hide(); self.table.delete(*self.table.get_children())
         for name in sorted(self.albums, key=str.casefold): self.table.insert('', 'end', values=(name, len(self.albums[name]), 'add to existing' if name.casefold() in have else 'new album'))
         new = sum(1 for n in self.albums if n.casefold() not in have); self.note(f'{len(self.albums):,} albums: {new:,} new, {len(self.albums) - new:,} existing.')
         self.apply.configure(text='Create and fill albums'); self.apply.state(['!disabled'] if self.albums else ['disabled'])

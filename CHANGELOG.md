@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1
+
+- The library opens instantly. The duplicate check now runs in the background in its own process, so the app no longer freezes while it works.
+- The review banner slides in once the check finishes, with more room around it.
+- Loading screens with a spinner for the library, the review window and the cleanup and album tools.
+
 ## 3.4.0
 
 - Update checks. The app looks for a newer release on GitHub at startup and every 6 hours. It shows what's new and offers Update now, Remind me later or Skip this version.
