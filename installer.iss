@@ -1,4 +1,4 @@
-#define AppVersion "3.0.1"
+#define AppVersion "3.1.0"
 [Setup]
 AppId={{7C1B0C0E-5B0B-4C55-9D0B-6A6E1B7F2A31}
 AppName=PhotoSync Studio

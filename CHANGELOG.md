@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0
+
+- Library > Tools > Clean up the library replaces Smart stack. It scans the whole library and finds two kinds of groups: the same shot saved as RAW, JPEG and edits, and bursts or look-alike shots taken a moment apart on one camera.
+- Each group can be previewed with thumbnails and ticked or unticked before stacking. Adjustable time window and match strictness (Strict, Normal, Loose).
+- Picks the best cover: an edit, then the highest rated, a favorite, then the largest JPEG.
+- Reading the library runs several pages at once: about 7 seconds for 110,000 photos.
+- Stacking, album and bulk actions run several requests at once, with a progress bar, speed and time left. Closing a tool window stops its job.
+
 ## 3.0.1
 
 - Fixed actions and loading failing with "Could not reach the server" after a few seconds of inactivity. Immich closes idle connections after about 5 seconds, and the app now opens a fresh one or retries instead of failing.

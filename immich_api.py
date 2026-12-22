@@ -179,11 +179,25 @@ class Client:
 
     def everything(self, filters=None, progress=lambda n, total: None, cancel=lambda: False):
         """Every asset matching filters, fetched a page at a time."""
-        filters = {'withDeleted': False, **(filters or {})}; total = self.count(filters); out = []; cursor = None
-        while True:
+        filters = {'withDeleted': False, **(filters or {})}; total = self.count(filters); size = 1000
+        if cancel(): raise Canceled()
+        out, cursor = self.search(filters, size=size); progress(len(out), max(total, len(out)))
+        if cursor and cursor[0] == 'page' and total:
+            # Numbered pages can be fetched side by side, which is several times faster.
+            pages = range(int(cursor[1]), -(-total // size) + 2); done = [len(out)]; lock = threading.Lock()
+            def page(n):
+                if cancel(): raise Canceled()
+                items, _ = self.search(filters, cursor=('page', n), size=size)
+                with lock: done[0] += len(items); progress(done[0], max(total, done[0]))
+                return items
+            with ThreadPoolExecutor(6) as pool:
+                for items in pool.map(page, pages): out += items
+            seen = set(); return [a for a in out if not (a['id'] in seen or seen.add(a['id']))]
+        while cursor:
             if cancel(): raise Canceled()
-            items, cursor = self.search(filters, cursor=cursor, size=1000); out += items; progress(len(out), max(total, len(out)))
-            if not cursor or not items: return out
+            items, cursor = self.search(filters, cursor=cursor, size=size); out += items; progress(len(out), max(total, len(out)))
+            if not items: break
+        return out
 
     def count(self, filters=None):
         try: return self.request('POST', '/search/statistics', {k: v for k, v in (filters or {}).items() if k not in ('order', 'size', 'withExif', 'withStacked')})['total']

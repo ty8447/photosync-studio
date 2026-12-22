@@ -111,7 +111,7 @@ class LibraryPage:
         acts = ttk.Frame(center); acts.pack(fill='x', pady=(0, 4)); self.actions = acts
         for text, fn in (('♥', self.toggle_favorite), ('★', self.rate_menu), ('Album', self.add_album), ('Tag', self.add_tag), ('Stack', self.stack_selected), ('Edit in…', self.edit_menu), ('More ▾', self.more_menu), ('Trash', self.trash)):
             self.app.button(acts, text, fn, 'Danger.TButton' if text == 'Trash' else None, padx=2)
-        zoom = ttk.Scale(acts, from_=120, to=300, variable=self.cell, command=lambda v: self.resized(), length=110); zoom.pack(side='right', padx=4); ttk.Label(acts, text='Size', style='Muted.TLabel').pack(side='right')
+        zoom = ttk.Scale(acts, from_=120, to=300, variable=self.cell, command=lambda v: self.resized(), length=110); zoom.pack(side='right', padx=4); self.zoom_label = ttk.Label(acts, text='Size', style='Muted.TLabel'); self.zoom_label.pack(side='right'); self.bar = ttk.Progressbar(acts, length=140)
         ttk.Label(center, textvariable=self.info, style='Muted.TLabel').pack(anchor='w', padx=2)
         box = ttk.Frame(center); box.pack(fill='both', expand=True); self.canvas = c = tk.Canvas(box, bg=BG, highlightthickness=0, takefocus=True); sb = ttk.Scrollbar(box, orient='vertical', command=self.scroll); c.configure(yscrollcommand=sb.set, yscrollincrement=1); sb.pack(side='right', fill='y'); c.pack(fill='both', expand=True)
         c.bind('<Configure>', lambda e: self.layout()); c.bind('<MouseWheel>', lambda e: self.scroll('scroll', -int(e.delta * .9), 'units')); c.bind('<Button-1>', self.click); c.bind('<Double-1>', lambda e: self.open()); c.bind('<Button-3>', self.menu)
@@ -340,8 +340,11 @@ class LibraryPage:
         finally: m.grab_release()
 
     # Actions --------------------------------------------------------------------
-    def act(self, label, fn, change=None, remove=False, items=None, reload=False):
-        """Run fn(client, ids) in the background for the selection, then update the grid."""
+    def act(self, label, fn, change=None, remove=False, items=None, reload=False, chunked=False):
+        """Run fn(client, ids) in the background for the selection, then update the grid.
+
+        With `chunked`, large selections are split into parts that run side by side.
+        """
         items = items if items is not None else self.chosen()
         if not items: return
         if self.busy: messagebox.showinfo('Immich library', 'Wait for the current action to finish.', parent=self.app); return
@@ -358,15 +361,32 @@ class LibraryPage:
                 for a in items: change(a)
             self.layout(); self.inspect(force=True)
         def failed(message): self.busy = False; self.hub.error(message)
-        self.hub.run(lambda: fn(client, ids), done, failed)
+        parts = [ids[i:i + 250] for i in range(0, len(ids), 250)] if chunked and len(ids) > 250 else [ids]
+        def work():
+            if len(parts) == 1: return fn(client, ids)
+            finished = [0]; lock = threading.Lock()
+            def one(part):
+                fn(client, part)
+                with lock: finished[0] += len(part); self.hub.queue.put((self.progress, (label, finished[0], len(ids))))
+            with ThreadPoolExecutor(4) as pool: list(pool.map(one, parts))
+        def finish(res): self.progress(None); done(res)
+        def fail(message): self.progress(None); failed(message)
+        if len(parts) > 1: self.progress((label, 0, len(ids)))
+        self.hub.run(work, finish, fail)
+
+    def progress(self, info):
+        if info is None: self.bar.pack_forget(); return
+        label, n, total = info; self.bar.configure(maximum=max(1, total), value=n)
+        if not self.bar.winfo_ismapped(): self.bar.pack(side='right', padx=6, before=self.zoom_label)
+        self.app.status.set(f'{label}: {n:,} of {total:,}')
 
     def toggle_favorite(self):
         items = self.chosen()
         if not items: return
         on = not all(a.get('isFavorite') for a in items)
-        self.act('Favorite' if on else 'Unfavorite', lambda c, ids: c.update(ids, isFavorite=on), lambda a: a.update(isFavorite=on), remove=not on and self.source == 'lib:favorites', items=items)
+        self.act('Favorite' if on else 'Unfavorite', lambda c, ids: c.update(ids, isFavorite=on), lambda a: a.update(isFavorite=on), remove=not on and self.source == 'lib:favorites', items=items, chunked=True)
 
-    def rate(self, n): self.act('Rate', lambda c, ids: c.update(ids, rating=n or None), lambda a: a.update(rating=n))
+    def rate(self, n): self.act('Rate', lambda c, ids: c.update(ids, rating=n or None), lambda a: a.update(rating=n), chunked=True)
 
     def rate_menu(self):
         if not self.chosen(): return
@@ -390,15 +410,15 @@ class LibraryPage:
         items = self.chosen()
         if not items: return
         back = self.source == 'lib:archive'
-        self.act('Move to timeline' if back else 'Archive', lambda c, ids: c.update(ids, visibility='timeline' if back else 'archive'), remove=self.source in ('lib:all', 'lib:archive', 'lib:favorites'), items=items)
+        self.act('Move to timeline' if back else 'Archive', lambda c, ids: c.update(ids, visibility='timeline' if back else 'archive'), remove=self.source in ('lib:all', 'lib:archive', 'lib:favorites'), items=items, chunked=True)
 
-    def restore(self): self.act('Restore', lambda c, ids: c.restore(ids), remove=True)
+    def restore(self): self.act('Restore', lambda c, ids: c.restore(ids), remove=True, chunked=True)
 
     def trash(self):
         if self.source == 'lib:trash': return
         items = self.chosen()
         if items and messagebox.askyesno('Move to trash', f'Move {len(items):,} item{"s" if len(items) != 1 else ""} to the Immich trash?\n\nStacks move as a whole. You can restore them from Trash until Immich empties it. Files on this PC are not affected.', parent=self.app):
-            self.act('Move to trash', lambda c, ids: c.trash(ids), remove=True, items=items)
+            self.act('Move to trash', lambda c, ids: c.trash(ids), remove=True, items=items, chunked=True)
 
     def album_dialog(self, title, names, then):
         win = tk.Toplevel(self.app); win.title(title); win.transient(self.app); win.configure(bg=BG); f = ttk.Frame(win, padding=18); f.pack(); name = tk.StringVar()
@@ -418,7 +438,7 @@ class LibraryPage:
 
     def remove_album(self):
         if not self.source.startswith('album:'): messagebox.showinfo('Remove from album', 'Open the album in the sidebar first.', parent=self.app); return
-        album = self.source[6:]; self.act('Remove from album', lambda c, ids: c.remove_from_album(album, ids), remove=True)
+        album = self.source[6:]; self.act('Remove from album', lambda c, ids: c.remove_from_album(album, ids), remove=True, chunked=True)
 
     def add_tag(self):
         items = self.chosen()
@@ -567,7 +587,7 @@ class LibraryPage:
     def tools_menu(self):
         if not self.hub.need(self.tools_menu): return
         m = tk.Menu(self.app, tearoff=False)
-        m.add_command(label='Smart stack the library…', command=lambda: SmartStack(self)); m.add_command(label='Albums from folders…', command=lambda: FolderAlbums(self)); m.add_command(label='Review duplicates…', command=lambda: Duplicates(self))
+        m.add_command(label='Clean up the library (smart stacking)…', command=lambda: Cleanup(self)); m.add_command(label='Albums from folders…', command=lambda: FolderAlbums(self)); m.add_command(label='Review duplicates…', command=lambda: Duplicates(self))
         m.add_separator(); m.add_command(label='Refresh albums, people and tags', command=lambda: (self.hub.refresh_albums(), self.load_sidebar())); m.add_command(label='Server storage', command=self.storage); self.popup(m)
 
     def storage(self):
@@ -589,9 +609,9 @@ class ToolWindow(tk.Toplevel):
         f = ttk.Frame(self, padding=16); f.pack(fill='both', expand=True); self.body = f
         ttk.Label(f, text=title, style='Heading.TLabel').pack(anchor='w'); note = ttk.Label(f, text=intro, style='Muted.TLabel', wraplength=860, justify='left'); note.pack(anchor='w', pady=(4, 8))
         self.options = ttk.Frame(f); self.options.pack(fill='x')
-        self.table = ttk.Treeview(f, show='headings'); sb = ttk.Scrollbar(f, orient='vertical', command=self.table.yview); self.table.configure(yscrollcommand=sb.set)
+        ttk.Style(self).configure('Plan.Treeview', rowheight=24); self.table = ttk.Treeview(f, show='headings', style='Plan.Treeview'); sb = ttk.Scrollbar(f, orient='vertical', command=self.table.yview); self.table.configure(yscrollcommand=sb.set)
         bottom = ttk.Frame(f); bottom.pack(side='bottom', fill='x', pady=(8, 0)); self.state = tk.StringVar(); ttk.Label(bottom, textvariable=self.state, style='Muted.TLabel').pack(side='left', fill='x', expand=True); self.bar = ttk.Progressbar(bottom, length=200); self.bar.pack(side='left', padx=8)
-        self.apply = page.app.button(bottom, 'Apply', self.run_apply, 'Accent.TButton', side='right'); self.apply.state(['disabled']); page.app.button(bottom, 'Close', self.destroy, side='right')
+        self.apply = page.app.button(bottom, 'Apply', self.run_apply, 'Accent.TButton', side='right'); self.apply.state(['disabled']); page.app.button(bottom, 'Close', self.destroy, side='right').configure(width=8)
         sb.pack(side='right', fill='y'); self.table.pack(fill='both', expand=True); self.protocol('WM_DELETE_WINDOW', self.destroy); self.assets = None
 
     def destroy(self): self.cancel.set(); super().destroy()
@@ -611,46 +631,97 @@ class ToolWindow(tk.Toplevel):
 
     def run_apply(self): pass
 
-    def run_jobs(self, label, jobs, done_text):
-        """jobs: list of callables that each return nothing. Runs them in order with progress."""
-        self.apply.state(['disabled']); total = len(jobs)
+    def run_jobs(self, label, jobs, done_text, workers=6):
+        """Run callables side by side with a progress bar, speed and time left. Closing the window stops it."""
+        self.apply.state(['disabled']); total = len(jobs); began = time.monotonic()
         def work():
-            errors = []
-            for n, job in enumerate(jobs, 1):
-                if self.cancel.is_set(): break
-                try: job()
-                except I.ImmichError as exc: errors.append(str(exc))
-                if n % 5 == 0 or n == total: self.hub.queue.put((lambda a: self.note(f'{label} {a[0]:,} of {a[1]:,}', *a), (n, total)))
+            errors = []; finished = 0; last = 0
+            with ThreadPoolExecutor(workers) as pool:
+                futures = [pool.submit(lambda job=job: None if self.cancel.is_set() else job()) for job in jobs]
+                for f in futures:
+                    try: f.result()
+                    except I.ImmichError as exc: errors.append(str(exc))
+                    finished += 1; now = time.monotonic()
+                    if now - last > .2 or finished == total:
+                        last = now; rate = finished / max(.001, now - began); left = (total - finished) / max(rate, .001)
+                        self.hub.queue.put((lambda a: self.note(f'{label} {a[0]:,} of {a[1]:,}  •  {a[2]:.0f} per second  •  about {a[3]:.0f} s left', a[0], a[1]), (finished, total, rate, left)))
             return errors
         def done(errors):
-            msg = done_text + (f' {len(errors)} failed: {errors[0]}' if errors else '')
+            stopped = self.cancel.is_set(); msg = ('Stopped. ' if stopped else '') + done_text + (f' {len(errors)} failed: {errors[0]}' if errors else '')
             if self.winfo_exists(): self.note(msg, total, total)
             self.page.app.status.set(msg); self.page.stale = True; self.hub.refresh_albums()
         self.hub.run(work, done)
 
 
-class SmartStack(ToolWindow):
+class Cleanup(ToolWindow):
+    """Scan the whole library, review what belongs together, and stack the chosen groups."""
     def __init__(self, page):
-        super().__init__(page, 'Smart stack the library', 'Finds photos of the same capture and stacks them, so each shot appears once with the best version on top. '
-                         'Files match when they share a base name and capture day: DSC01234.ARW, DSC01234.JPG, DSC01234-Edit.tif, DSC01234_HDR.jpg, "DSC01234 (2).jpg" and iPhone IMG_E1234 edits. '
-                         'The cover is the edited version, then the JPEG, then the RAW. Videos and already-complete stacks are left alone. Nothing is deleted.')
-        self.columns([('cover', 'Cover', 260), ('count', 'Photos', 70), ('files', 'Files in the stack', 520)]); self.plan = []
-        self.read_library(self.show, {}, self.client.stacks)
+        super().__init__(page, 'Clean up the library', 'Finds photos that belong together and stacks them, so each moment shows once with the best version on top. '
+                         'Same shot: RAW, JPEG and edited files that share a name and day (DSC01234.ARW, DSC01234.JPG, DSC01234-Edit.tif). '
+                         'Bursts: shots from one camera taken a moment apart that look alike. The cover is an edit, then the highest rated, a favorite, then the largest JPEG. '
+                         'Review the groups, untick any you want left alone, then stack. Nothing is deleted, and stacks can be undone with Unstack.')
+        self.geometry('1180x780'); self.names = tk.BooleanVar(value=True); self.burst = tk.BooleanVar(value=True); self.gap = tk.DoubleVar(value=2); self.sim = tk.StringVar(value='Strict'); self.plan = []; self.off = set(); self.stack_of = {}; self.thumbs = []
+        o = self.options; app = page.app
+        ttk.Checkbutton(o, text='Same shot (RAW + JPEG + edits)', variable=self.names, command=self.scan).pack(side='left'); ttk.Checkbutton(o, text='Bursts and look-alikes', variable=self.burst, command=self.scan).pack(side='left', padx=(14, 4))
+        ttk.Label(o, text='taken within').pack(side='left'); ttk.Spinbox(o, from_=.5, to=10, increment=.5, textvariable=self.gap, width=4, command=self.scan).pack(side='left', padx=4); ttk.Label(o, text='seconds, match').pack(side='left')
+        box = ttk.Combobox(o, textvariable=self.sim, values=list(S.SIMILARITY), state='readonly', width=8); box.pack(side='left', padx=4); box.bind('<<ComboboxSelected>>', lambda e: self.scan())
+        app.button(o, 'Tick all', lambda: self.tick(True), side='right'); app.button(o, 'Untick all', lambda: self.tick(False), side='right')
+        self.strip = tk.Canvas(self.body, bg=PANEL, height=150, highlightthickness=0); self.strip.pack(side='bottom', fill='x', pady=(8, 0), before=self.table)
+        self.columns([('use', '✓', 36), ('kind', 'Found by', 130), ('cover', 'Cover', 230), ('count', 'Photos', 60), ('taken', 'Taken', 130), ('files', 'Files', 520)]); self.table.column('use', stretch=False, anchor='center'); self.table.column('files', stretch=True)
+        self.table.bind('<Button-1>', self.toggle); self.table.bind('<<TreeviewSelect>>', lambda e: self.preview()); self.table.bind('<space>', lambda e: self.toggle(None))
+        self.read_library(self.loaded, {'withExif': True}, self.client.stacks)
 
-    def show(self, assets, stacks):
-        stack_of = {a['id']: s['id'] for s in stacks for a in s['assets']}; names = {a['id']: a['originalFileName'] for a in assets}
-        for s in stacks:
-            for a in s['assets']: names.setdefault(a['id'], a['originalFileName'])
-        # Members of stacks are hidden from search on some servers, so add them back.
-        known = {a['id'] for a in assets}; assets += [a for s in stacks for a in s['assets'] if a['id'] not in known]
-        self.plan = S.plan(assets, stack_of)
-        for ids in self.plan[:3000]: self.table.insert('', 'end', values=(names[ids[0]], len(ids), ', '.join(names[i] for i in ids)))
-        photos = sum(map(len, self.plan)); self.note(f'{len(self.plan):,} stacks to create or complete, covering {photos:,} photos.' + (' Showing the first 3,000.' if len(self.plan) > 3000 else ''))
-        if self.plan: self.apply.configure(text=f'Create {len(self.plan):,} stacks'); self.apply.state(['!disabled'])
+    def loaded(self, assets, stacks):
+        self.stack_of = {a['id']: s['id'] for s in stacks for a in s['assets']}; known = {a['id'] for a in assets}
+        assets += [a for s in stacks for a in s['assets'] if a['id'] not in known]; self.assets = assets; self.by_id = {a['id']: a for a in assets}; self.scan()
+
+    def scan(self):
+        if self.assets is None: return
+        try: gap = max(.1, float(self.gap.get()))
+        except (tk.TclError, ValueError): gap = 2.0
+        self.plan = S.cleanup_plan(self.assets, self.stack_of, self.names.get(), self.burst.get(), gap, S.SIMILARITY[self.sim.get()]); self.off = set(); self.table.delete(*self.table.get_children())
+        for n, (kind, ids) in enumerate(self.plan[:5000]):
+            a = self.by_id[ids[0]]; self.table.insert('', 'end', iid=str(n), values=('✓', kind, a['originalFileName'], len(ids), (a.get('localDateTime') or '')[:16].replace('T', ' '), ', '.join(self.by_id[i]['originalFileName'] for i in ids[:12]) + (' …' if len(ids) > 12 else '')))
+        self.count()
+
+    def count(self):
+        chosen = [p for n, p in enumerate(self.plan) if n not in self.off]; photos = sum(len(ids) for _, ids in chosen)
+        self.note(f'{len(self.plan):,} groups found, {len(chosen):,} ticked, covering {photos:,} photos.' + (' The list shows the first 5,000; all ticked groups are stacked.' if len(self.plan) > 5000 else ''))
+        self.apply.configure(text=f'Stack {len(chosen):,} groups'); self.apply.state(['!disabled'] if chosen else ['disabled'])
+
+    def tick(self, on):
+        self.off = set() if on else set(range(len(self.plan)))
+        for iid in self.table.get_children(): self.table.set(iid, 'use', '✓' if on else '')
+        self.count()
+
+    def toggle(self, e):
+        if e is not None and self.table.identify_column(e.x) != '#1': return
+        rows = [self.table.identify_row(e.y)] if e is not None else self.table.selection()
+        for iid in filter(None, rows):
+            n = int(iid); self.off ^= {n}; self.table.set(iid, 'use', '' if n in self.off else '✓')
+        self.count()
+
+    def preview(self):
+        sel = self.table.selection()
+        if not sel: return
+        ids = self.plan[int(sel[0])][1][:8]; self.thumbs = [None] * len(ids); token = sel[0]; self.draw_strip(ids)
+        for n, asset in enumerate(ids):
+            def load(asset=asset): im = ImageOps.exif_transpose(Image.open(io.BytesIO(self.client.thumbnail(asset)))).convert('RGB'); im.thumbnail((130, 130)); return im
+            def done(im, n=n):
+                if self.winfo_exists() and self.table.selection() and self.table.selection()[0] == token: self.thumbs[n] = ImageTk.PhotoImage(im, master=self); self.draw_strip(ids)
+            self.hub.run(load, done, lambda m: None, self.hub.thumbs)
+
+    def draw_strip(self, ids):
+        c = self.strip; c.delete('all')
+        for n, asset in enumerate(ids):
+            x = 8 + n * 142
+            if self.thumbs[n]: c.create_image(x + 67, 70, image=self.thumbs[n])
+            c.create_text(x + 67, 142, text=('COVER  ' if n == 0 else '') + self.by_id[asset]['originalFileName'], fill=ACC if n == 0 else MUTED, font=(FONT, 8), width=136)
 
     def run_apply(self):
-        if messagebox.askyesno('Smart stack', f'Create {len(self.plan):,} stacks in Immich?\n\nYou can unstack any of them later.', parent=self):
-            self.run_jobs('Stacking', [lambda ids=ids: self.client.stack(ids) for ids in self.plan], f'Created {len(self.plan):,} stacks.')
+        chosen = [ids for n, (_, ids) in enumerate(self.plan) if n not in self.off]
+        if chosen and messagebox.askyesno('Stack', f'Stack {len(chosen):,} groups ({sum(map(len, chosen)):,} photos) in Immich?\n\nThis runs several at a time. You can unstack any of them later.', parent=self):
+            self.run_jobs('Stacking', [lambda ids=ids: self.client.stack(ids) for ids in chosen], f'Stacked {len(chosen):,} groups.')
 
 
 class FolderAlbums(ToolWindow):
