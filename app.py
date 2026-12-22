@@ -12,7 +12,7 @@ from PIL import ImageFilter
 from concurrent.futures import CancelledError
 
 from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE
-VERSION='3.0.0'
+VERSION='3.0.1'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 
 def star_points(x,y,r):

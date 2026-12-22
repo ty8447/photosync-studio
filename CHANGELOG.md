@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1
+
+- Fixed actions and loading failing with "Could not reach the server" after a few seconds of inactivity. Immich closes idle connections after about 5 seconds, and the app now opens a fresh one or retries instead of failing.
+
 ## 3.0.0
 
 **Library**

@@ -85,8 +85,11 @@ class Client:
         self.url = normalize_url(url); self.key = key.strip(); self.parts = urlsplit(self.url); self.local = threading.local()
         self.major = 3; self.version = ''; self.user = {}
 
+    IDLE = 3.0  # Immich closes idle keep-alive sockets after about 5 seconds.
+
     def _connection(self, timeout, fresh=False):
         conn = getattr(self.local, 'conn', None)
+        if conn is not None and time.monotonic() - getattr(self.local, 'used', 0) > self.IDLE: fresh = True
         if conn is None or fresh:
             if conn: conn.close()
             if self.parts.scheme == 'https': conn = http.client.HTTPSConnection(self.parts.hostname, self.parts.port, timeout=timeout, context=ssl.create_default_context())
@@ -107,7 +110,7 @@ class Client:
         data = None
         if body is not None and not callable(body): data = json.dumps(body).encode(); head['Content-Type'] = 'application/json'
         for attempt in (0, 1):
-            conn = self._connection(timeout, fresh=attempt > 0 or callable(body))
+            conn = self._connection(timeout, fresh=attempt > 0 or callable(body)); reused = conn.sock is not None
             try:
                 target = self.parts.path + '/api' + path
                 if callable(body):
@@ -118,13 +121,16 @@ class Client:
                 res = conn.getresponse()
                 if stream and res.status == 200: stream(res); raw = b''
                 else: raw = res.read()
+                self.local.used = time.monotonic()
                 break
             except Canceled: self._drop(); raise
             except ssl.SSLCertVerificationError: self._drop(); raise ImmichError('The server\'s HTTPS certificate is not trusted by Windows.')
             except (OSError, http.client.HTTPException) as exc:
                 self._drop()
-                # A kept-alive socket may have gone stale; only reads are safe to repeat.
-                if attempt or method != 'GET' or stream: raise ImmichError(f'Could not reach {self.url} ({exc or type(exc).__name__}).') from exc
+                # A kept-alive socket the server already closed fails before the request is read,
+                # so any method can be sent again. Other failures are only retried for reads.
+                stale = reused and isinstance(exc, (http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError))
+                if attempt or stream or not (stale or method == 'GET'): raise ImmichError(f'Could not reach {self.url} ({exc or type(exc).__name__}).') from exc
         if 300 <= res.status < 400: raise ImmichError(f'The server redirects to {res.getheader("Location")}. Use that address in Immich settings.', res.status)
         if res.status >= 400:
             try:
