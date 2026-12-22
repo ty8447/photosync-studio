@@ -75,19 +75,21 @@ class Updater:
         asset = self.asset(release)
         if self.app.immich.import_page.active or self.app.busy:
             self.app.status.set(f'Update {release["tag_name"]} will install when the current job finishes.'); self.app.after(60000, lambda: self.install(release, ask)); return
-        self.app.status.set(f'Downloading update {release["tag_name"]}…')
+        self.app.status.set(f'Downloading update {release["tag_name"]}…'); hub = self.app.immich; task = hub.activity.begin(f'Downloading update {release["tag_name"]}'); total = asset.get('size', 0)
         def work():
             path = os.path.join(tempfile.gettempdir(), asset['name']); h = hashlib.sha256(); size = 0
             req = urllib.request.Request(asset['browser_download_url'], headers={'User-Agent': 'PhotoSync-Studio-updater'})
             with urllib.request.urlopen(req, timeout=60) as res, open(path, 'wb') as out:
-                while block := res.read(1 << 20): out.write(block); h.update(block); size += len(block)
+                while block := res.read(1 << 20):
+                    out.write(block); h.update(block); size += len(block); hub.queue.put((lambda a: task.update(f'{a[0] >> 20} of {a[1] >> 20} MB', *a), (size, total)))
             if size != asset.get('size', size): raise OSError('the download was incomplete')
             digest = (asset.get('digest') or '').removeprefix('sha256:')
             if digest and digest != h.hexdigest(): raise OSError('the download did not match the published checksum')
             return path
         def done(path):
+            task.end()
             subprocess.Popen([path, '/SILENT', '/SUPPRESSMSGBOXES', '/NOCANCEL', '/CLOSEAPPLICATIONS', '/NORESTART'], close_fds=True); self.app.status.set('Installing the update; PhotoSync Studio will reopen.'); self.app.after(800, self.app.close)
-        def failed(exc): self.app.status.set(f'Update failed: {exc}'); messagebox.showerror('Update', f'The update could not be installed: {exc}', parent=self.app)
+        def failed(exc): task.end(); self.app.status.set(f'Update failed: {exc}'); messagebox.showerror('Update', f'The update could not be installed: {exc}', parent=self.app)
         def run():
             try: path = work()
             except Exception as exc: self.app.after(0, lambda: failed(exc)); return

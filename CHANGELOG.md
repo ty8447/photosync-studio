@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.2
+
+- An activity indicator in the header shows what the app is working on in the background, with a progress bar: the duplicate check (reading the library, comparing pictures) and update downloads.
+- A status message when the duplicate check finishes.
+- Fixed an error when closing the app while a loading animation was running.
+
 ## 3.4.1
 
 - The library opens instantly. The duplicate check now runs in the background in its own process, so the app no longer freezes while it works.

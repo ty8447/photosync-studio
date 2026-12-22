@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from PIL import Image, ImageTk, ImageOps
 import engine as E
+import loading
 import immich_api as I
 from immich_library import LibraryPage
 import review
@@ -38,6 +39,7 @@ class Immich:
         for w in (self.banner, *self.banner.winfo_children()[:1]): w.bind('<Button-1>', lambda e: self.open_reviews())
         self.nav_frame = nav
         app.button(nav, 'Settings', self.settings, side='right'); ttk.Label(nav, textvariable=self.state, style='Muted.TLabel').pack(side='right', padx=10)
+        self.activity = loading.Activity(nav)
         self.import_page = ImportPage(self); self.library = LibraryPage(self); self.pages = {'import': self.import_page, 'library': self.library}; self.hidden = []
         self.mark_tab(); app.after(40, self.pump); app.after(300, lambda: self.connect(quiet=True)); app.after(15000, self.import_page.auto_tick)
 
@@ -121,16 +123,25 @@ class Immich:
             if self.closed: return
             from concurrent.futures import ProcessPoolExecutor
             import multiprocessing
-            if not getattr(self, 'processes', None): self.processes = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn'))
+            ctx = multiprocessing.get_context('spawn')
+            if not getattr(self, 'processes', None): self.progress_q = ctx.Queue(); self.processes = ProcessPoolExecutor(1, mp_context=ctx, initializer=review.init_progress, initargs=(self.progress_q,))
+            self.review_task = self.activity.begin('Looking for duplicates'); self.review_task.update('starting')
             self.review_future = self.processes.submit(review.scan_in_process, client.url, client.key, str(self.app.store.base)); self.watch_reviews()
         self.app.after(3000, start)
 
     def watch_reviews(self):
         f = self.review_future
         if self.closed or not f: return
-        if not f.done(): self.app.after(400, self.watch_reviews); return
+        last = None
+        while True:
+            try: last = self.progress_q.get_nowait()
+            except Exception: break
+        if last: self.review_task.update(*last)
+        if not f.done(): self.app.after(250, self.watch_reviews); return
+        self.review_task.end()
         try: items = f.result()
         except Exception as exc: self.app.status.set(f'Duplicate check: {exc}'); return
+        self.app.status.set(f'Duplicate check finished: {len(items):,} to review.' if items else 'Duplicate check finished: no duplicates found.')
         self.reviews = items; self.reviews_changed(len(items))
         if self.review_window and self.review_window.winfo_exists(): self.review_window.fill(items)
 

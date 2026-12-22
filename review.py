@@ -22,20 +22,20 @@ def kind_of(name):
     return 'raw' if ext in S.E.RAW else 'jpeg' if ext in S.E.JPEG else ext
 
 
-def find_reviews(client, ledger, cancel=lambda: False):
+def find_reviews(client, ledger, cancel=lambda: False, note=lambda text, n=0, total=0: None):
     """Review items: Immich's own duplicate groups plus same-picture copies found by fingerprints.
 
     Returns [{'key', 'source', 'duplicateId', 'assets', 'types'}]; 'types' is 'same' when at least
     two files share a type (true copies) and 'mixed' for one frame saved as different types.
     """
-    out = []; seen = set(); dismissed = ledger.dismissed()
+    out = []; seen = set(); dismissed = ledger.dismissed(); note("reading Immich's duplicate list")
     for g in client.duplicates():
         assets = g['assets']
         if len(assets) < 2: continue
         key = item_key(a['id'] for a in assets); seen.update(a['id'] for a in assets)
         out.append({'key': key, 'source': 'Immich duplicate', 'duplicateId': g['duplicateId'], 'assets': assets, 'suggested': set(g.get('suggestedKeepAssetIds') or []), 'types': 'same'})
     if cancel(): return out
-    library = client.everything({'withExif': True}, cancel=cancel); stacks = client.stacks(); stack_of = {a['id']: s['id'] for s in stacks for a in s['assets']}
+    library = client.everything({'withExif': True}, lambda n, total: note(f'reading library {n:,} of {total:,}', n, total), cancel); note('comparing pictures'); stacks = client.stacks(); stack_of = {a['id']: s['id'] for s in stacks for a in s['assets']}
     want = S.candidates(library); prints = ledger.prints([a for a in library if a['id'] in want]); by_id = {a['id']: a for a in library}
     for kind, ids, _ in S.visual_plan(library, prints, stack_of, find_similar=False):
         key = item_key(ids)
@@ -47,6 +47,13 @@ def find_reviews(client, ledger, cancel=lambda: False):
     return out
 
 
+PROGRESS = None  # A queue the parent hands to the child process for progress messages.
+
+
+def init_progress(q):
+    global PROGRESS; PROGRESS = q
+
+
 KEEP = ('id', 'originalFileName', 'localDateTime', 'originalMimeType', 'createdAt', 'originalPath', 'isFavorite', 'checksum')
 EXIF = ('exifImageWidth', 'exifImageHeight', 'fileSizeInByte', 'make', 'model', 'rating')
 
@@ -54,7 +61,11 @@ EXIF = ('exifImageWidth', 'exifImageHeight', 'fileSizeInByte', 'make', 'model', 
 def scan_in_process(url, key, base):
     """Entry point for a child process: the check is heavy Python work that would make the window stutter."""
     client = I.Client(url, key).connect(); ledger = I.Ledger(base)
-    try: items = find_reviews(client, ledger)
+    def note(text, n=0, total=0):
+        if PROGRESS is not None:
+            try: PROGRESS.put_nowait((text, n, total))
+            except Exception: pass
+    try: items = find_reviews(client, ledger, note=note)
     finally: ledger.close()
     for item in items:  # Send back only what the cards show, to keep the transfer small.
         item['assets'] = [{**{k: a.get(k) for k in KEEP}, 'exifInfo': {k: (a.get('exifInfo') or {}).get(k) for k in EXIF}} for a in item['assets']]
