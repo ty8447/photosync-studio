@@ -10,11 +10,9 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from PIL import Image, ImageTk, ImageOps
 import engine as E
 import immich_api as I
+from immich_library import LibraryPage
 
-BG = '#151a23'; PANEL = '#202734'; FIELD = '#293344'; FG = '#edf2fa'; MUTED = '#9eacc0'; ACC = '#63d6c4'; BLUE = '#3b637b'
-SHOW = {'All photos & videos': {}, 'Photos': {'type': 'IMAGE'}, 'Videos': {'type': 'VIDEO'}, 'Favorites': {'isFavorite': True}, 'Not in an album': {'isNotInAlbum': True},
-        'Archive': {'visibility': 'archive'}, 'Trash': {'withDeleted': True, 'trashedAfter': '1970-01-01T00:00:00.000Z'}}
-CELL = 176
+from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE, GOLD
 
 
 class Immich:
@@ -23,8 +21,14 @@ class Immich:
         self.app = app; self.config = I.Config(app.store.base); self.ledger = I.Ledger(app.store.base); self.client = None
         self.queue = queue.Queue(); self.pool = ThreadPoolExecutor(3); self.thumbs = ThreadPoolExecutor(6); self.closed = False; self.view = 'local'; self.albums = []; self.waiting = []; self.connecting = False
         self.state = tk.StringVar(value='Immich: not set up'); self.tabs = {}
-        for key, text in (('local', 'Local photos'), ('import', 'Import & upload'), ('library', 'Immich library')):
-            self.tabs[key] = app.button(nav, text, lambda k=key: self.show(k))
+        style = ttk.Style(app)
+        for name, color, weight in (('Nav.TButton', MUTED, 'normal'), ('NavOn.TButton', FG, 'bold')):
+            style.layout(name, [('Button.padding', {'sticky': 'nsew', 'children': [('Button.label', {'sticky': 'nsew'})]})]); style.configure(name, background=BG, foreground=color, font=('Segoe UI', 12, weight), padding=(14, 6), borderwidth=0, relief='flat'); style.map(name, background=[('active', BG)], foreground=[('active', FG)])
+        style.configure('Horizontal.TScale', background=FIELD, troughcolor=PANEL, borderwidth=0)
+        style.configure('Side.Treeview', background=PANEL, fieldbackground=PANEL, foreground=FG, rowheight=26, borderwidth=0, font=('Segoe UI', 10)); style.map('Side.Treeview', background=[('selected', BLUE)])
+        ttk.Frame(nav, width=24).pack(side='left')
+        for key, text in (('import', 'Import'), ('local', 'Cull'), ('library', 'Library')):
+            b = ttk.Button(nav, text=text, style='Nav.TButton', command=lambda k=key: self.show(k), takefocus=False); b.pack(side='left'); self.tabs[key] = b
         app.button(nav, 'Settings', self.settings, side='right'); ttk.Label(nav, textvariable=self.state, style='Muted.TLabel').pack(side='right', padx=10)
         self.import_page = ImportPage(self); self.library = LibraryPage(self); self.pages = {'import': self.import_page, 'library': self.library}; self.hidden = []
         self.mark_tab(); app.after(40, self.pump); app.after(300, lambda: self.connect(quiet=True)); app.after(15000, self.import_page.auto_tick)
@@ -54,7 +58,7 @@ class Immich:
 
     # Navigation --------------------------------------------------------------
     def mark_tab(self):
-        for key, b in self.tabs.items(): b.configure(style='Accent.TButton' if key == self.view else 'TButton')
+        for key, b in self.tabs.items(): b.configure(style='NavOn.TButton' if key == self.view else 'Nav.TButton')
 
     def show(self, view):
         if view == self.view: return
@@ -91,14 +95,14 @@ class Immich:
 
     def connected(self, client):
         self.client = client; self.state.set(f"Immich {client.version}  •  {client.user.get('name') or client.user.get('email', '')}")
-        self.refresh_albums(); self.library.reset()
+        self.refresh_albums(); self.library.reset(); self.library.load_sidebar()
         if self.view == 'library': self.library.reload()
         calls, self.waiting = self.waiting, []
         for fn in calls: fn()
 
     def refresh_albums(self):
         def done(albums):
-            self.albums = albums; names = [a['albumName'] for a in albums]; self.import_page.album_box.configure(values=names); self.library.album_box.configure(values=['All albums'] + names)
+            self.albums = albums; names = [a['albumName'] for a in albums]; self.import_page.album_box.configure(values=names); self.library.fill_sidebar(albums, *self.library.extras())
         client = self.client
         if client: self.run(client.albums, done, lambda m: self.app.status.set('Immich albums: ' + m))
 
@@ -161,7 +165,7 @@ class ImportPage:
         self.folder_box = ttk.Frame(left, style='Panel.TFrame'); self.folder_box.pack(fill='x'); app.button(folder(self.folder_box, self.source), 'Find card', self.find_card); check(self.folder_box, 'Include subfolders', self.recursive)
         heading(left, '2   What should happen?'); check(left, 'Copy to this folder, sorted by capture date (originals stay on the card)', self.copy); folder(left, self.dest); check(left, 'Upload to Immich', self.upload)
         row = ttk.Frame(left, style='Panel.TFrame'); row.pack(fill='x', pady=4); ttk.Label(row, text='Album (optional)', style='Panel.TLabel').pack(side='left', padx=(0, 8)); self.album_box = ttk.Combobox(row, textvariable=self.album); self.album_box.pack(side='left', fill='x', expand=True)
-        check(left, 'Stack JPEG + RAW pairs', self.stack); check(left, 'Send star ratings and favorites', self.marks)
+        check(left, 'Stack RAW, JPEG and edited versions (also with matching photos already in Immich)', self.stack); check(left, 'Send star ratings and favorites', self.marks)
         row = ttk.Frame(left, style='Panel.TFrame'); row.pack(fill='x', pady=(12, 4)); self.go = app.button(row, 'Start', self.start, 'Accent.TButton'); self.cancel = app.button(row, 'Cancel', self.stop.set); self.review = app.button(row, 'Review copied photos', self.open_local); self.cancel.state(['disabled']); self.review.state(['disabled'])
         self.bar = ttk.Progressbar(left, mode='determinate'); self.bar.pack(fill='x', pady=6); label = ttk.Label(left, textvariable=self.status, style='Panel.TLabel', wraplength=600); label.pack(anchor='w', fill='x'); left.bind('<Configure>', lambda e: label.configure(wraplength=max(200, e.width - 40)))
         heading(right, 'Folders kept in sync'); note = ttk.Label(right, text='New photos and videos in these folders upload to Immich while the app is open. Nothing is ever deleted from your PC or from Immich.', style='Panel.TLabel', foreground=MUTED); note.pack(anchor='w', fill='x'); right.bind('<Configure>', lambda e: note.configure(wraplength=max(150, e.width - 40)))
@@ -283,208 +287,3 @@ class ImportPage:
             if ready and not self.active: self.launch(lambda: (ready, {}), None, True, '', auto=True)
             elif manual and not ready: self.write('Sync: everything is up to date.')
         self.hub.run(look, go, lambda m: self.write('Sync: ' + m))
-
-
-class LibraryPage:
-    def __init__(self, hub):
-        self.hub = hub; app = self.app = hub.app; self.frame = f = ttk.Frame(app); self.show_what = tk.StringVar(value='All photos & videos'); self.album = tk.StringVar(value='All albums'); self.query = tk.StringVar(); self.info = tk.StringVar(); self.stop = threading.Event()
-        self.items = []; self.selected = set(); self.anchor = None; self.cursor = None; self.loading = False; self.token = 0; self.images = OrderedDict(); self.requested = set(); self.stale = True; self.cols = 1; self.job = None; self.busy = False
-        bar = ttk.Frame(f); bar.pack(fill='x', pady=(0, 4))
-        for var, vals, w in ((self.show_what, list(SHOW), 18), (self.album, ['All albums'], 24)):
-            box = ttk.Combobox(bar, textvariable=var, values=vals, state='readonly', width=w); box.pack(side='left', padx=3); box.bind('<<ComboboxSelected>>', lambda e: self.reload())
-        self.album_box = box; ttk.Label(bar, text='Search', style='Muted.TLabel').pack(side='left', padx=(8, 2)); entry = ttk.Entry(bar, textvariable=self.query); entry.pack(side='left', fill='x', expand=True, padx=3); entry.bind('<Return>', lambda e: self.reload())
-        app.button(bar, 'Search', self.reload); app.button(bar, 'Clear', lambda: (self.query.set(''), self.reload())); app.button(bar, 'Refresh', lambda: (hub.refresh_albums(), self.reload()))
-        self.actions = ttk.Frame(f); self.actions.pack(fill='x', pady=(0, 4)); self.build_actions(); ttk.Label(f, textvariable=self.info, style='Muted.TLabel').pack(anchor='w', padx=3)
-        box = ttk.Frame(f); box.pack(fill='both', expand=True); self.canvas = c = tk.Canvas(box, bg=BG, highlightthickness=0, takefocus=True); sb = ttk.Scrollbar(box, orient='vertical', command=self.scroll); c.configure(yscrollcommand=sb.set, yscrollincrement=1); sb.pack(side='right', fill='y'); c.pack(fill='both', expand=True)
-        c.bind('<Configure>', lambda e: self.layout()); c.bind('<MouseWheel>', lambda e: self.scroll('scroll', -int(e.delta * .8), 'units')); c.bind('<Button-1>', self.click); c.bind('<Double-1>', self.open); c.bind('<Button-3>', self.menu)
-        for key, fn in (('<Control-a>', self.select_all), ('<Escape>', self.select_none), ('<Delete>', self.trash), ('f', lambda: self.favorite(True)), ('<Return>', self.open)):
-            c.bind(key, lambda e, fn=fn: (fn(), 'break')[1])
-
-    def commands(self):
-        if self.show_what.get() == 'Trash': return [('Restore', self.restore), ('Download…', self.download)]
-        archived = self.show_what.get() == 'Archive'; out = [('♥ Favorite', lambda: self.favorite(True)), ('Unfavorite', lambda: self.favorite(False)), ('Rate…', self.rate), ('Add to album…', self.add_album)]
-        if self.album_id(): out.append(('Remove from album', self.remove_album))
-        return out + [('Move to timeline' if archived else 'Archive', lambda: self.archive(not archived)), ('Download…', self.download), ('Open in browser', self.browser), ('Move to trash', self.trash)]
-
-    def build_actions(self):
-        for w in self.actions.winfo_children(): w.destroy()
-        for text, fn in self.commands(): self.app.button(self.actions, text, fn, 'Danger.TButton' if text == 'Move to trash' else None)
-        self.app.button(self.actions, 'Clear selection', self.select_none, side='right'); self.app.button(self.actions, 'Select all loaded', self.select_all, side='right')
-
-    def album_id(self): return next((a['id'] for a in self.hub.albums if a['albumName'] == self.album.get()), None)
-
-    def shown(self):
-        self.canvas.focus_set()
-        if not self.hub.need(): self.info.set('Connect to your Immich server to see your library.'); return
-        if self.stale: self.reload()
-
-    def reset(self):
-        self.token += 1; self.items = []; self.selected.clear(); self.anchor = None; self.cursor = None; self.images.clear(); self.requested.clear(); self.loading = False; self.stale = True; self.info.set(''); self.draw()
-
-    def reload(self):
-        if not self.hub.need(self.reload): return
-        self.reset(); self.stale = False; self.build_actions(); self.canvas.yview_moveto(0); self.more()
-
-    def more(self):
-        if self.loading or not self.hub.client: return
-        self.loading = True; token = self.token; client = self.hub.client; query = self.query.get().strip(); what = self.show_what.get(); filters = dict(SHOW[what]); album = self.album_id()
-        if album: filters['albumIds'] = [album]
-        if what not in ('Archive', 'Trash') and not album: filters['visibility'] = 'timeline'
-        if not query: filters['order'] = 'desc'
-        cursor = self.cursor; self.info.set('Loading…')
-        def done(res):
-            if token != self.token: return
-            self.loading = False; have = {a['id'] for a in self.items}; self.items += [a for a in res[0] if a['id'] not in have]; self.cursor = res[1]; self.layout()
-        def failed(message):
-            if token == self.token: self.loading = False; self.cursor = None; self.info.set(message)
-        self.hub.run(lambda: client.search(filters, query, cursor), done, failed)
-
-    # Drawing -----------------------------------------------------------------
-    def scroll(self, *args): self.canvas.yview(*args); self.schedule()
-
-    def schedule(self):
-        if not self.job: self.job = self.app.after(15, self.draw)
-
-    def layout(self):
-        self.cols = max(1, self.canvas.winfo_width() // CELL); rows = -(-len(self.items) // self.cols); self.canvas.configure(scrollregion=(0, 0, self.cols * CELL, max(rows * CELL, self.canvas.winfo_height()))); self.draw()
-
-    def draw(self):
-        if self.job: self.app.after_cancel(self.job); self.job = None
-        c = self.canvas; c.delete('all'); h = c.winfo_height(); top = c.canvasy(0)
-        if not self.items:
-            if not self.loading and self.hub.client and not self.stale: c.create_text(c.winfo_width() // 2, 90, text='Nothing here yet', fill=MUTED, font=('Segoe UI', 13))
-            self.count(); return
-        first = max(0, int(top // CELL)) * self.cols; last = min(len(self.items), (int((top + h) // CELL) + 1) * self.cols)
-        for i in range(first, last):
-            a = self.items[i]; x, y = i % self.cols * CELL, i // self.cols * CELL; on = a['id'] in self.selected; image = self.images.get(a['id'])
-            c.create_rectangle(x + 3, y + 3, x + CELL - 3, y + CELL - 3, fill=BLUE if on else PANEL, outline=ACC if on else PANEL, width=2)
-            if image: self.images.move_to_end(a['id']); c.create_image(x + CELL // 2, y + CELL // 2, image=image)
-            else: c.create_text(x + CELL // 2, y + CELL // 2, text='…' if image is None else a.get('originalFileName', ''), fill=MUTED, width=CELL - 20); image is None and self.fetch(a['id'])
-            badge = ('▶ ' if a.get('type') == 'VIDEO' else '') + ('♥ ' if a.get('isFavorite') else '') + '★' * ((a.get('exifInfo') or {}).get('rating') or 0)
-            if badge: t = c.create_text(x + 12, y + CELL - 12, text=badge.strip(), fill='#ffd38b', anchor='sw', font=('Segoe UI', 10, 'bold')); c.tag_lower(c.create_rectangle(c.bbox(t), fill='#10141c', outline=''), t)
-        while len(self.images) > max(600, 3 * (last - first)): self.requested.discard(self.images.popitem(last=False)[0])
-        self.count()
-        if self.cursor and not self.loading and last >= len(self.items) - 3 * self.cols: self.more()
-
-    def count(self):
-        if self.items or not self.loading:
-            if self.items or not self.info.get() or self.info.get() == 'Loading…': self.info.set(f'{len(self.items):,}{"+" if self.cursor else ""} shown' + (f'  •  {len(self.selected):,} selected' if self.selected else '') + ('  •  Loading…' if self.loading else ''))
-
-    def fetch(self, asset):
-        if asset in self.requested: return
-        self.requested.add(asset); token = self.token; client = self.hub.client; app = self.app
-        def work():
-            if token != self.token or self.stop.is_set(): return None
-            image = Image.open(io.BytesIO(client.thumbnail(asset))); image.thumbnail((CELL - 14, CELL - 14)); return image.convert('RGB')
-        def done(image):
-            if image and token == self.token: self.images[asset] = ImageTk.PhotoImage(image, master=app); self.schedule()
-        def failed(message):
-            if token == self.token: self.images[asset] = False; self.schedule()
-        self.hub.run(work, done, failed, self.hub.thumbs)
-
-    # Selection ---------------------------------------------------------------
-    def hit(self, e):
-        col = int(self.canvas.canvasx(e.x) // CELL); i = int(self.canvas.canvasy(e.y) // CELL) * self.cols + col
-        return i if col < self.cols and 0 <= i < len(self.items) else None
-
-    def click(self, e):
-        self.canvas.focus_set(); i = self.hit(e)
-        if i is None: self.select_none(); return
-        asset = self.items[i]['id']
-        if e.state & 1 and self.anchor is not None: self.selected |= {a['id'] for a in self.items[min(i, self.anchor):max(i, self.anchor) + 1]}
-        elif e.state & 4: self.selected ^= {asset}; self.anchor = i
-        else: self.selected = {asset}; self.anchor = i
-        self.draw()
-
-    def select_all(self): self.selected = {a['id'] for a in self.items}; self.draw()
-    def select_none(self): self.selected.clear(); self.draw()
-
-    def menu(self, e):
-        i = self.hit(e)
-        if i is None: return
-        if self.items[i]['id'] not in self.selected: self.selected = {self.items[i]['id']}; self.anchor = i; self.draw()
-        m = tk.Menu(self.app, tearoff=False); m.add_command(label='Open preview', command=self.open)
-        for text, fn in self.commands(): m.add_command(label=text, command=fn)
-        try: m.tk_popup(e.x_root, e.y_root)
-        finally: m.grab_release()
-
-    # Actions -----------------------------------------------------------------
-    def act(self, label, fn, change=None, remove=False):
-        """Run fn(client, ids) for the selection, then update what is on screen."""
-        ids = [a['id'] for a in self.items if a['id'] in self.selected]
-        if not ids: messagebox.showinfo('Immich library', 'Select photos first.', parent=self.app); return
-        if self.busy: messagebox.showinfo('Immich library', 'Wait for the current action to finish.', parent=self.app); return
-        client = self.hub.client; token = self.token; self.busy = True; self.app.status.set(label + '…')
-        def done(_):
-            self.busy = False; self.app.status.set(f'{label}: {len(ids):,} done.')
-            if token != self.token: return
-            chosen = set(ids)
-            if remove: self.items = [a for a in self.items if a['id'] not in chosen]; self.selected -= chosen; self.anchor = None
-            elif change:
-                for a in self.items:
-                    if a['id'] in chosen: change(a)
-            self.layout()
-        def failed(message): self.busy = False; self.hub.error(message)
-        self.hub.run(lambda: fn(client, ids), done, failed)
-
-    def favorite(self, on): self.act('Favorite' if on else 'Unfavorite', lambda c, ids: c.update(ids, isFavorite=on), lambda a: a.update(isFavorite=on), remove=not on and self.show_what.get() == 'Favorites')
-    def archive(self, on): self.act('Archive' if on else 'Move to timeline', lambda c, ids: c.update(ids, visibility='archive' if on else 'timeline'), remove=not self.album_id())
-    def restore(self): self.act('Restore', lambda c, ids: c.restore(ids), remove=True)
-
-    def trash(self):
-        if self.show_what.get() == 'Trash' or not self.selected: return
-        if messagebox.askyesno('Move to trash', f'Move {len(self.selected):,} item{"s" if len(self.selected) != 1 else ""} to the Immich trash?\n\nYou can restore them from the Trash view until Immich empties it. Files on this PC are not affected.', parent=self.app): self.act('Move to trash', lambda c, ids: c.trash(ids), remove=True)
-
-    def rate(self):
-        if not self.selected: self.act('', None); return
-        n = simpledialog.askinteger('Rate', 'Stars, 1 to 5:', minvalue=1, maxvalue=5, parent=self.app)
-        if n: self.act('Rate', lambda c, ids: c.update(ids, rating=n), lambda a: a.update(exifInfo={**(a.get('exifInfo') or {}), 'rating': n}))
-
-    def add_album(self):
-        if not self.selected: self.act('', None); return
-        win = tk.Toplevel(self.app); win.title('Add to album'); win.transient(self.app); win.configure(bg=BG); f = ttk.Frame(win, padding=18); f.pack(); name = tk.StringVar(); ttk.Label(f, text='Choose an album or type a new name').pack(anchor='w'); box = ttk.Combobox(f, textvariable=name, values=[a['albumName'] for a in self.hub.albums], width=42); box.pack(pady=10); box.focus_set()
-        def go(e=None):
-            text = name.get().strip()
-            if text: win.destroy(); self.act(f'Add to "{text}"', lambda c, ids: (c.add_to_album(c.album_id(text), ids), self.hub.queue.put((lambda _: self.hub.refresh_albums(), None))))
-        self.app.button(f, 'Add', go, 'Accent.TButton', side='right'); win.bind('<Return>', go); win.bind('<Escape>', lambda e: win.destroy())
-
-    def remove_album(self):
-        album = self.album_id()
-        if album: self.act('Remove from album', lambda c, ids: c.remove_from_album(album, ids), remove=True)
-
-    def browser(self):
-        if len(self.selected) != 1: messagebox.showinfo('Immich library', 'Select one photo to open it in the browser.', parent=self.app); return
-        webbrowser.open(f'{self.hub.client.url}/photos/{next(iter(self.selected))}')
-
-    def download(self):
-        if not self.selected: self.act('', None); return
-        folder = filedialog.askdirectory(parent=self.app, title='Download originals to')
-        if not folder: return
-        names = {a['id']: a.get('originalFileName') or a['id'] for a in self.items}
-        def work(client, ids):
-            for n, asset in enumerate(ids, 1):
-                safe = ''.join('_' if ch in '<>:"/\\|?*' or ord(ch) < 32 else ch for ch in names[asset]).rstrip('. ') or asset; target = Path(folder) / safe; k = 2
-                while target.exists(): target = Path(folder) / f'{Path(safe).stem}_{k}{Path(safe).suffix}'; k += 1
-                self.hub.queue.put((self.app.status.set, f'Downloading {n:,} of {len(ids):,}: {safe}')); client.download(asset, target, self.stop.is_set)
-        self.act('Download', work)
-
-    def open(self, e=None):
-        i = self.hit(e) if e is not None else next((n for n, a in enumerate(self.items) if a['id'] in self.selected), None)
-        if i is not None: Preview(self, i)
-
-
-class Preview(tk.Toplevel):
-    def __init__(self, page, index):
-        super().__init__(page.app); self.page = page; self.items = page.items; self.index = index; self.image = None; self.token = 0; self.configure(bg='#10141c'); self.geometry('1200x820'); self.canvas = tk.Canvas(self, bg='#10141c', highlightthickness=0); self.canvas.pack(fill='both', expand=True)
-        self.bind('<Escape>', lambda e: self.destroy()); self.bind('<Left>', lambda e: self.move(-1)); self.bind('<Right>', lambda e: self.move(1)); self.canvas.bind('<Configure>', lambda e: self.draw()); self.focus_set(); self.move(0)
-
-    def move(self, d):
-        self.index = max(0, min(len(self.items) - 1, self.index + d)); a = self.items[self.index]; self.title(f"{a.get('originalFileName', '')}  •  {(a.get('localDateTime') or '')[:16].replace('T', ' ')}" + ('  •  video still, open in browser to play' if a.get('type') == 'VIDEO' else '')); self.token += 1; token = self.token; client = self.page.hub.client; self.image = None; self.draw('Loading…')
-        def done(im):
-            if token == self.token and self.winfo_exists(): self.image = im; self.draw()
-        self.page.hub.run(lambda: ImageOps.exif_transpose(Image.open(io.BytesIO(client.thumbnail(a['id'], 'preview')))).convert('RGB'), done, lambda m: token == self.token and self.winfo_exists() and self.draw(m), self.page.hub.thumbs)
-
-    def draw(self, text=''):
-        c = self.canvas; c.delete('all'); w, h = max(1, c.winfo_width()), max(1, c.winfo_height())
-        if self.image: im = self.image.copy(); im.thumbnail((w, h), Image.LANCZOS); self.photo = ImageTk.PhotoImage(im, master=self); c.create_image(w // 2, h // 2, image=self.photo)
-        elif text: c.create_text(w // 2, h // 2, text=text, fill=MUTED, width=w - 40)

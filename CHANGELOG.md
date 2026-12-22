@@ -1,5 +1,32 @@
 # Changelog
 
+## 3.0.0
+
+**Library**
+- Browses the whole library. Large libraries no longer stop at the first 200 photos.
+- A sidebar for your library views, albums, people and tags, plus Favorites, Videos, Not in an album, Archive and Trash.
+- Smart search, or search by file name, text in the photo, or description, filtered by type and star rating.
+- Stacks show as one tile with a count. Photos are fetched month by month as you scroll.
+- A details panel with camera, lens, exposure, place, people, tags, albums, star rating, favorite and an editable description.
+- Rate, favorite, tag, add to or remove from albums, stack, unstack, archive, download, share and trash, many photos at a time. Keyboard: 0 to 5, F, Delete, arrows, Enter.
+- Adjustable thumbnail size and a full-screen preview.
+
+**Organizing tools**
+- Smart stack the library: finds RAW, JPEG and edited versions of the same shot and stacks them, with the edit on top. Shows the plan before anything changes.
+- Albums from folders: creates and fills an album for each folder, skipping camera folders such as DCIM and RAW.
+- Review duplicates: step through Immich's duplicate groups and keep, stack or dismiss each one, or apply Immich's suggestion to all.
+
+**Editing round trip**
+- Edit in…: opens originals in Lightroom, Photoshop, Capture One, DxO, Affinity, darktable, GIMP or any program you pick.
+- Edits saved in the edits folder upload on their own and stack onto the original.
+
+**Uploads**
+- New uploads stack with matching photos already in Immich, so edits exported later join their RAW and JPEG.
+- Works with Immich 4.0's new way of updating photos, which had stopped ratings from being sent.
+
+**Look**
+- A darker, neutral interface with Import, Cull and Library modules.
+
 ## 2.0.0
 
 **New**

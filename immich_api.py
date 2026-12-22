@@ -4,10 +4,11 @@ import base64, ctypes, hashlib, http.client, json, mimetypes, os, re, shutil, sq
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, quote
 import engine as E
+import stacking as S
 
 VIDEO = {'.mp4', '.mov', '.m4v', '.avi', '.mts', '.m2ts', '.mkv', '.webm', '.3gp', '.mpg', '.mpeg', '.insv', '.wmv'}
 IMAGE = E.JPEG | {'.heic', '.heif', '.hif', '.png', '.webp', '.gif', '.avif', '.tif', '.tiff', '.jxl', '.psd', '.bmp', '.insp'}
@@ -162,16 +163,60 @@ class Client:
 
     def search(self, filters, query='', cursor=None, size=200):
         """Return (assets, cursor for the next page or None)."""
+        # Servers answer with either a page number or an opaque cursor; send back whichever came.
         body = {**filters, 'size': size}
-        if cursor:
-            if self.major >= 4: body['cursor'] = cursor
-            else: body['page'] = int(cursor)
+        if cursor: kind, value = cursor; body[kind] = int(value) if kind == 'page' else value
         if query: body['query'] = query
-        found = self.request('POST', '/search/smart' if query else '/search/metadata', body)['assets']
-        return found['items'], (found.get('nextCursor') if self.major >= 4 else found.get('nextPage'))
+        found = self.request('POST', '/search/smart' if query else '/search/metadata', body, timeout=120)['assets']
+        if found.get('nextCursor'): return found['items'], ('cursor', found['nextCursor'])
+        return found['items'], (('page', found['nextPage']) if found.get('nextPage') else None)
+
+    def everything(self, filters=None, progress=lambda n, total: None, cancel=lambda: False):
+        """Every asset matching filters, fetched a page at a time."""
+        filters = {'withDeleted': False, **(filters or {})}; total = self.count(filters); out = []; cursor = None
+        while True:
+            if cancel(): raise Canceled()
+            items, cursor = self.search(filters, cursor=cursor, size=1000); out += items; progress(len(out), max(total, len(out)))
+            if not cursor or not items: return out
+
+    def count(self, filters=None):
+        try: return self.request('POST', '/search/statistics', {k: v for k, v in (filters or {}).items() if k not in ('order', 'size', 'withExif', 'withStacked')})['total']
+        except ImmichError: return 0
+
+    def buckets(self, **params): return self.request('GET', '/timeline/buckets?' + query_string(params))
+    def bucket(self, key, **params): return self.request('GET', '/timeline/bucket?' + query_string({**params, 'timeBucket': key}))
+    def asset(self, asset): return self.request('GET', f'/assets/{asset}')
+    def edit(self, asset, **changes): return self.request('PATCH' if self.major >= 4 else 'PUT', f'/assets/{asset}', changes)
+    def asset_albums(self, asset): return self.request('GET', f'/albums?assetId={asset}')
+    def people(self):
+        found = []; page = 1
+        while True:
+            res = self.request('GET', f'/people?withHidden=false&size=500&page={page}'); found += res['people']
+            if not res.get('hasNextPage') or not res['people'] or page > 40: return found
+            page += 1
+    def person_thumbnail(self, person): return self.request('GET', f'/people/{person}/thumbnail')
+    def tags(self): return sorted(self.request('GET', '/tags'), key=lambda t: t['value'].casefold())
+    def tag(self, names, ids):
+        tags = self.request('PUT', '/tags', {'tags': names})
+        for part in batches(ids, 500): self.request('PUT', '/tags/assets', {'tagIds': [t['id'] for t in tags], 'assetIds': part})
+    def untag(self, tag, ids):
+        for part in batches(ids, 500): self.request('DELETE', f'/tags/{tag}/assets', {'ids': part})
+    def stacks(self): return self.request('GET', '/stacks', timeout=300)
+    def unstack(self, stack_ids):
+        for part in batches(stack_ids, 500): self.request('DELETE', '/stacks', {'ids': part})
+    def duplicates(self): return self.request('GET', '/duplicates', timeout=300)
+    def resolve_duplicates(self, groups):
+        for part in batches(groups, 100): self.request('POST', '/duplicates/resolve', {'groups': part})
+    def share(self, ids):
+        link = self.request('POST', '/shared-links', {'type': 'INDIVIDUAL', 'assetIds': ids, 'allowDownload': True, 'showMetadata': True})
+        return f"{self.url}/share/{link['key']}"
+    def storage(self):
+        try: return self.request('GET', '/server/storage')
+        except ImmichError: return None
 
     def update(self, ids, **changes):
-        for part in batches(ids, 500): self.request('PUT', '/assets', {'ids': part, **changes})
+        # Immich 4 moved bulk edits from PUT to PATCH.
+        for part in batches(ids, 500): self.request('PATCH' if self.major >= 4 else 'PUT', '/assets', {'ids': part, **changes})
 
     def trash(self, ids):
         for part in batches(ids, 500): self.request('DELETE', '/assets', {'ids': part, 'force': False})
@@ -225,7 +270,11 @@ class Client:
         head = {'Content-Type': f'multipart/form-data; boundary={mark}', 'Content-Length': str(len(lead) + st.st_size + len(tail)), 'x-immich-checksum': sha1}
         return self.request('POST', '/assets', send, head, timeout=300)
 
-    def stack(self, ids): return self.request('POST', '/stacks', {'assetIds': ids})
+    def stack(self, ids): return self.request('POST', '/stacks', {'assetIds': ids})  # Merges any stacks the assets were already in.
+
+
+def query_string(params):
+    return '&'.join(f'{k}={quote(str(v).lower() if isinstance(v, bool) else str(v))}' for k, v in params.items() if v is not None)
 
 
 def batches(items, n):
@@ -457,12 +506,36 @@ def _upload(units, client, ledger, album, stack, marks, progress, cancel, worker
             rating = marks[E.norm(p)][0] if E.norm(p) in marks else camera_rating(p) if embedded else 0
             if rating: rated[rating].append(assets[p])
         for rating, ids in rated.items(): attempt('Ratings', lambda: client.update(ids, rating=rating))
-        if stack:
-            for unit in units:
-                stills = [p for p in unit if p in assets and p.suffix.casefold() not in VIDEO]
-                if len(stills) < 2 or not any(p in fresh for p in stills) or not any(p.suffix.casefold() in E.RAW for p in stills): continue
-                stills.sort(key=lambda p: p.suffix.casefold() in E.RAW); ids = list(dict.fromkeys(assets[p] for p in stills))
-                if len(ids) > 1 and attempt('Stacking', lambda: client.stack(ids)): result.stacked += 1
+        if stack and fresh:
+            progress('Stacking', 0, 0, '')
+            try: result.stacked += stack_new(client, {assets[p]: p for p in fresh}, cancel)
+            except ImmichError as exc: result.errors.append(f'Stacking: {exc}')
+
+
+def stack_new(client, fresh, cancel=lambda: False):
+    """Stack newly uploaded files with each other and with matching photos already in Immich.
+
+    `fresh` maps new asset ids to their local paths. Their capture day is read locally,
+    because Immich may not have read the file's metadata yet.
+    """
+    mine = {}; days = {}
+    for unit in shots(fresh.values()):
+        day = capture_day(sorted(unit, key=lambda p: p.suffix.casefold() in E.RAW)).isoformat(); days.update((E.norm(p), day) for p in unit)
+    for asset, p in fresh.items():
+        mine[asset] = {'id': asset, 'originalFileName': p.name, 'type': 'VIDEO' if p.suffix.casefold() in VIDEO else 'IMAGE', 'localDateTime': days[E.norm(p)]}
+    wanted = {S.key(a) for a in mine.values()} - {None}; found = dict(mine)
+    def look(k):
+        if cancel(): raise Canceled()
+        day = datetime.fromisoformat(k[1])
+        items, _ = client.search({'originalFileName': k[0], 'takenAfter': (day - timedelta(days=1)).date().isoformat() + 'T00:00:00.000Z', 'takenBefore': (day + timedelta(days=2)).date().isoformat() + 'T00:00:00.000Z', 'type': 'IMAGE'}, size=200)
+        return items
+    with ThreadPoolExecutor(4) as pool:
+        for items in pool.map(look, wanted):
+            for a in items: found.setdefault(a['id'], a)
+    done = 0
+    for ids in S.plan(found.values()):
+        if any(i in mine for i in ids): client.stack(ids); done += 1
+    return done
 
 
 def removable_drives():

@@ -29,7 +29,10 @@ The key is encrypted for your Windows account and is only sent to your server. U
 | **🗂️ Organized on arrival** | Adds albums, stacks JPEG + RAW pairs, and carries over XMP sidecars, star ratings and favorites. |
 | **🔄 Folder sync** | Uploads new photos from the folders you choose while the app is open. |
 | **🖼️ Local culling** | Pairs JPEG and RAW files, with ratings, flags, burst grouping, histograms, undo and a recoverable quarantine. |
-| **☁️ Immich library** | Browse and smart-search your collection, then favorite, rate, archive, download, trash or restore many photos at once. |
+| **☁️ Immich library** | Browse your whole collection by album, person or tag. Smart search, filter by rating, and see camera details. Rate, tag, stack, archive, share or trash many photos at once. |
+| **🧩 Smart stacking** | RAW, JPEG and edited versions of each shot are stacked on upload and across the existing library, with the edit on top. |
+| **🎨 Edit round trip** | Open originals in Lightroom, Photoshop, Capture One, darktable or any editor. Saved edits upload and stack automatically. |
+| **🧹 Library cleanup** | Make albums from folders and review duplicates side by side.
 
 Folder sync is one way, from the PC to Immich. Deleting a file on either side never deletes it on the other.
 

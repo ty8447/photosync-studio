@@ -11,8 +11,8 @@ from collections import OrderedDict
 from PIL import ImageFilter
 from concurrent.futures import CancelledError
 
-BG='#151a23'; PANEL='#202734'; FIELD='#293344'; FG='#edf2fa'; MUTED='#9eacc0'; ACC='#63d6c4'; BLUE='#3b637b'
-VERSION='2.0.0'
+from theme import BG, PANEL, FIELD, FG, MUTED, ACC, BLUE
+VERSION='3.0.0'
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 
 def star_points(x,y,r):
